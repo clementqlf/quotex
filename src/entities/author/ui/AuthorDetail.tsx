@@ -14,7 +14,7 @@ import { Image } from 'expo-image';
 import { DetailHeaderBar, DetailSectionGroup } from '@/src/shared/ui/details';
 import { useLocalSearchParams } from 'expo-router'; import { useRouter } from '@/src/shared/navigation/useRouter';
 import * as WebBrowser from 'expo-web-browser';
-import { Bookmark, Calendar, Globe, Share as ShareIcon, UserCheck, UserPlus, X } from 'lucide-react-native';
+import { Bookmark, Calendar, ChevronLeft, Globe, Share as ShareIcon, User, UserCheck, UserPlus, X } from 'lucide-react-native';
 import React, { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { authorService } from '@/src/entities/author/api/AuthorService';
@@ -37,7 +37,7 @@ import {
   View,
 } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export const AuthorSkeleton = ({ colors }: { colors: ThemeColors }) => {
   const opacity = useSharedValue(0.3);
@@ -57,23 +57,14 @@ export const AuthorSkeleton = ({ colors }: { colors: ThemeColors }) => {
   const animatedStyle = useAnimatedStyle(() => ({ opacity: opacity.value }));
 
   return (
-    <View style={{ flex: 1, padding: 16 }}>
-      <View style={{ alignItems: 'center', marginBottom: 24, marginTop: 16 }}>
-        <Animated.View style={[{ width: 100, height: 100, borderRadius: 50, backgroundColor: colors.surfaceHighlight, marginBottom: 12 }, animatedStyle]} />
-        <Animated.View style={[{ width: "50%", height: 26, borderRadius: 4, backgroundColor: colors.surfaceHighlight, marginBottom: 24 }, animatedStyle]} />
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
+      <Animated.View style={[{ width: '100%', aspectRatio: 1, backgroundColor: colors.surfaceHighlight }, animatedStyle]} />
+      <View style={{ flex: 1, marginTop: -60, borderTopLeftRadius: 28, borderTopRightRadius: 28, backgroundColor: colors.background, padding: 16 }}>
+        <Animated.View style={[{ width: 36, height: 4, borderRadius: 2, alignSelf: 'center', backgroundColor: colors.surfaceHighlight, marginBottom: 20 }, animatedStyle]} />
+        <Animated.View style={[{ width: '60%', height: 28, borderRadius: 6, alignSelf: 'center', backgroundColor: colors.surfaceHighlight, marginBottom: 16 }, animatedStyle]} />
+        <Animated.View style={[{ width: '100%', height: 120, borderRadius: 16, backgroundColor: colors.surfaceHighlight, marginBottom: 20 }, animatedStyle]} />
+        <Animated.View style={[{ width: '100%', height: 80, borderRadius: 16, backgroundColor: colors.surfaceHighlight, marginBottom: 20 }, animatedStyle]} />
       </View>
-
-      <Animated.View style={[{ width: "100%", height: 120, borderRadius: 16, backgroundColor: colors.surfaceHighlight, marginBottom: 24 }, animatedStyle]} />
-      <Animated.View style={[{ width: "100%", height: 80, borderRadius: 16, backgroundColor: colors.surfaceHighlight, marginBottom: 24 }, animatedStyle]} />
-
-      <View style={{ flexDirection: 'row', gap: 12, marginBottom: 24 }}>
-        <Animated.View style={[{ flex: 1, height: 80, borderRadius: 12, backgroundColor: colors.surfaceHighlight }, animatedStyle]} />
-        <Animated.View style={[{ flex: 1, height: 80, borderRadius: 12, backgroundColor: colors.surfaceHighlight }, animatedStyle]} />
-      </View>
-
-      <Animated.View style={[{ width: "40%", height: 20, borderRadius: 4, backgroundColor: colors.surfaceHighlight, marginBottom: 16 }, animatedStyle]} />
-      <Animated.View style={[{ width: '100%', height: 110, borderRadius: 12, backgroundColor: colors.surfaceHighlight, marginBottom: 12 }, animatedStyle]} />
-      <Animated.View style={[{ width: '100%', height: 110, borderRadius: 12, backgroundColor: colors.surfaceHighlight, marginBottom: 12 }, animatedStyle]} />
     </View>
   );
 };
@@ -81,6 +72,7 @@ export const AuthorSkeleton = ({ colors }: { colors: ThemeColors }) => {
 export default function AuthorDetailScreen() {
   const { user: currentUser } = useAuth();
   const { colors, tokens = defaultTokens } = useTheme();
+  const insets = useSafeAreaInsets();
   const styles = useMemo(() => createStyles(colors, tokens), [colors, tokens]);
   const router = useRouter();
   const { navigateToAuthor, navigateToAuthorWorks } = useSmartNavigation();
@@ -197,8 +189,7 @@ export default function AuthorDetailScreen() {
   const totalBooksCount = allWorks.length > 0 ? allWorks.length : resolvedAuthorBooks.length;
 
   const fetchAllWorks = async () => {
-    if (!nameToUse) return;
-    navigateToAuthorWorks(resolvedAuthorId, nameToUse, params.inventaireUri || author?.inventaireUri);
+    navigateToAuthorWorks(resolvedAuthorId, authorName, params.inventaireUri || author?.inventaireUri);
   };
 
   const authorName = authorInfo?.name || nameToUse || 'Auteur inconnu';
@@ -226,7 +217,6 @@ export default function AuthorDetailScreen() {
     const res = await toggleSaveAuthor(resolvedAuthorInfo.id);
     if (res) {
       // Note: resolvedAuthorInfo comes from useQuery, we can't modify it directly
-      // This would require using queryClient.setQueryData
     }
   };
 
@@ -235,7 +225,6 @@ export default function AuthorDetailScreen() {
     const res = await toggleSaveAuthor(resolvedAuthorInfo.id);
     if (res) {
       // Note: resolvedAuthorInfo comes from useQuery, we can't modify it directly
-      // This would require using queryClient.setQueryData
     }
   };
 
@@ -481,51 +470,87 @@ export default function AuthorDetailScreen() {
 
   if (isLoadingAuthor) {
     return (
-      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-        <View style={styles.container}>
-          <DetailHeaderBar title={authorName || 'Chargement...'} onBack={() => router.back()} />
-          <AuthorSkeleton colors={colors} />
+      <View style={styles.container}>
+        <View style={[styles.floatingHeader, { paddingTop: Math.max(insets.top, 12) }]}>
+          <TouchableOpacity
+            style={styles.floatingHeaderButton}
+            onPress={() => router.back()}
+            activeOpacity={0.7}
+          >
+            <ChevronLeft size={24} color={colors.text} />
+          </TouchableOpacity>
         </View>
-      </SafeAreaView>
+        <AuthorSkeleton colors={colors} />
+      </View>
     );
   }
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-      <View style={styles.container}>
-        <DetailHeaderBar
-          title={authorName}
-          onBack={() => router.back()}
-          actions={[
-            {
-              key: 'share',
-              icon: <ShareIcon size={22} color={colors.text} />,
-              onPress: handleShare,
-            },
-            {
-              key: 'save',
-              icon: <Bookmark size={24} color={isSaved ? colors.primary : colors.text} fill={isSaved ? colors.primary : 'none'} />,
-              onPress: handleToggleSave,
-              disabled: !canToggleSave,
-            },
-          ]}
-        />
-
-        <ScrollView
-          style={styles.content}
-          contentContainerStyle={styles.contentContainer}
-          showsVerticalScrollIndicator={false}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={onRefresh}
-              tintColor={colors.primary}
-              colors={[colors.primary]}
-            />
-          }
+    <View style={styles.container}>
+      {/* Floating Header */}
+      <View style={[styles.floatingHeader, { paddingTop: Math.max(insets.top, 12) }]}>
+        <TouchableOpacity
+          style={styles.floatingHeaderButton}
+          onPress={() => router.back()}
+          activeOpacity={0.7}
         >
+          <ChevronLeft size={24} color={colors.text} />
+        </TouchableOpacity>
+
+        <View style={styles.floatingHeaderRight}>
+          <TouchableOpacity
+            style={styles.floatingHeaderButton}
+            onPress={handleShare}
+            activeOpacity={0.7}
+          >
+            <ShareIcon size={20} color={colors.text} />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.floatingHeaderButton, !canToggleSave && { opacity: 0.5 }]}
+            onPress={handleToggleSave}
+            disabled={!canToggleSave}
+            activeOpacity={0.7}
+          >
+            <Bookmark size={22} color={isSaved ? colors.primary : colors.text} fill={isSaved ? colors.primary : 'none'} />
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      <ScrollView
+        style={styles.content}
+        contentContainerStyle={styles.contentContainer}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={colors.primary}
+            colors={[colors.primary]}
+          />
+        }
+      >
+        {/* Hero Full Width Square Photo */}
+        <View style={styles.heroContainer}>
+          {authorImage ? (
+            <Image
+              source={{ uri: authorImage }}
+              style={styles.heroImage}
+              contentFit="cover"
+              transition={200}
+            />
+          ) : (
+            <View style={styles.heroPlaceholder}>
+              <User size={80} color={colors.textTertiary} />
+            </View>
+          )}
+        </View>
+
+        {/* Sheet Container overlapping lower part of photo */}
+        <View style={styles.sheetCard}>
+          <View style={styles.sheetHandle} />
+
           <View style={styles.profileHeader}>
-            <Avatar uri={authorImage} name={authorName} size={100} style={styles.authorImage} />
             <Text style={styles.authorName}>{authorName}</Text>
 
             {resolvedAuthorInfo && resolvedAuthorInfo.id !== 0 && (
@@ -710,7 +735,8 @@ export default function AuthorDetailScreen() {
               />
             </View>
           )}
-        </ScrollView>
+        </View>
+      </ScrollView>
 
 
 
@@ -771,11 +797,11 @@ export default function AuthorDetailScreen() {
 
         {renderQuoteModals()}
       </View>
-    </SafeAreaView>
   );
 }
 
-const createStyles = (colors: ThemeColors, tokens: any = defaultTokens) => StyleSheet.create({
+function createStyles(colors: ThemeColors, tokens: any = defaultTokens) {
+  return StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: colors.background,
@@ -784,68 +810,98 @@ const createStyles = (colors: ThemeColors, tokens: any = defaultTokens) => Style
     flex: 1,
     backgroundColor: colors.background,
   },
-  header: {
+  floatingHeader: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 20,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-    backgroundColor: colors.background,
-    position: 'relative',
+    paddingBottom: 8,
   },
-  backButton: {
-    padding: 4,
-  },
-  headerTitleContainer: {
-    position: 'absolute',
-    left: 80,
-    right: 80,
-    top: 0,
-    bottom: 0,
+  floatingHeaderRight: {
     flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  floatingHeaderButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: colors.surface + 'D0',
     justifyContent: 'center',
     alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.15,
+    shadowRadius: 4,
+    elevation: 3,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border + '40',
   },
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: colors.text,
-    maxWidth: '100%',
+  heroContainer: {
+    width: '100%',
+    aspectRatio: 1,
+    backgroundColor: colors.surfaceHighlight,
+    position: 'relative',
   },
-  fadeOverlayContainer: {
-    position: 'absolute',
-    right: 0,
-    top: 0,
-    bottom: 0,
-    width: 32,
+  heroImage: {
+    width: '100%',
+    height: '100%',
+  },
+  heroPlaceholder: {
+    width: '100%',
+    height: '100%',
     justifyContent: 'center',
-  },
-  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  headerButton: { padding: 4 },
-  saveButton: {
-    padding: 4,
+    alignItems: 'center',
+    backgroundColor: colors.surfaceHighlight,
   },
   content: {
     flex: 1,
   },
   contentContainer: {
-    padding: 16,
+    paddingBottom: 32,
+  },
+  sheetCard: {
+    marginTop: -80,
+    backgroundColor: colors.background,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 8,
+    elevation: 5,
+    borderTopWidth: 1,
+    borderColor: colors.border + '30',
+  },
+  sheetHandle: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.border,
+    alignSelf: 'center',
+    marginBottom: 16,
   },
   profileHeader: {
     alignItems: 'center',
     marginBottom: 16,
   },
-  authorImage: {
-    marginBottom: 12,
-  },
   authorName: {
     fontSize: 26,
+    lineHeight: 34,
+    paddingTop: 4,
+    paddingBottom: 2,
     fontFamily: tokens.typography.fontFamily.display,
     fontWeight: '600',
     color: colors.text,
     marginBottom: 8,
+    textAlign: 'center',
   },
   followersText: {
     fontSize: 13,
@@ -1095,3 +1151,4 @@ const createStyles = (colors: ThemeColors, tokens: any = defaultTokens) => Style
     color: colors.primary,
   },
 });
+}

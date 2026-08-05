@@ -81,7 +81,7 @@ async function fetchBook(bookId: number, userId: string | number | null) {
                  ) as score
           FROM "Book" S
           LEFT JOIN "Author" sa ON sa.id = S."authorId"
-          WHERE S.id != b.id
+          WHERE S.id != b.id AND S."isVerified" = true
           ORDER BY score DESC, S.rating DESC, S.year DESC
           LIMIT 10
         ) sb

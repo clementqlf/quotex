@@ -342,7 +342,7 @@ serve(async (req: Request) => {
       const notableBooks = await sql`
         SELECT b.*, row_to_json(a) as author FROM "Book" b
         LEFT JOIN "Author" a ON a.id = b."authorId"
-        WHERE b."authorId" = ${idParam} AND b."isNotable" = true
+        WHERE b."authorId" = ${idParam} AND b."isNotable" = true AND b."isVerified" = true
         ORDER BY b.year ASC
       `;
       return json(notableBooks.map((b: Record<string, unknown>) => formatBook(b)));
