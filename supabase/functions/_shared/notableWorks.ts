@@ -30,7 +30,7 @@ export const getNotableWorksDetailed = async (authorName: string): Promise<Notab
       }
       ORDER BY ?oeuvreLabel
     `;
-    const url = `https://query.wikidata.org/sparql?query=${encodeURIComponent(sparql)}&format=json`;
+    const url = `https://query-next.wikidata.org/sparql?query=${encodeURIComponent(sparql)}&format=json`;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 10000);
     let res: Response;

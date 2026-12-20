@@ -20,7 +20,7 @@ export const runSPARQL = async (query: string, timeoutMs: number = 8000): Promis
     return [];
   }
 
-  const url = `https://query.wikidata.org/sparql?query=${encodeURIComponent(query)}&format=json`;
+  const url = `https://query-next.wikidata.org/sparql?query=${encodeURIComponent(query)}&format=json`;
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -60,7 +60,7 @@ export class WikidataService {
             return [];
         }
 
-        const url = `https://query.wikidata.org/sparql?query=${encodeURIComponent(query)}&format=json`;
+        const url = `https://query-next.wikidata.org/sparql?query=${encodeURIComponent(query)}&format=json`;
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 8000);
         try {

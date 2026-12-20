@@ -28,7 +28,7 @@ export interface WikidataLaureate {
     workTitle: string | undefined;
 }
 
-export async function wikidataFetch(url: string, options: RequestInit = {}): Promise<Response> {
+export async function wikidataFetch(url: string, options: RequestInit = {}, timeoutMs = 15000): Promise<Response> {
     const headers = {
         'User-Agent': 'QuotexApp/1.0 (contact: support@quotex.app)',
         'Accept': 'application/json',
@@ -36,7 +36,7 @@ export async function wikidataFetch(url: string, options: RequestInit = {}): Pro
     };
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 8000);
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
         const res = await fetch(url, {
@@ -113,14 +113,14 @@ export const getAuthorWorks = async (qid: string): Promise<WikidataWork[]> => {
         }
         ORDER BY ?title
         `;
-        const url = `https://query.wikidata.org/sparql?query=${encodeURIComponent(sparql)}&format=json`;
+        const url = `https://query-next.wikidata.org/sparql?query=${encodeURIComponent(sparql)}&format=json`;
 
         console.log(`[Wikidata] Fetching works for QID: ${qid}`);
         const res = await wikidataFetch(url, {
             headers: {
                 'Accept': 'application/sparql-results+json'
             }
-        });
+        }, 25000);
 
         const data = await res.json();
         const results = data.results?.bindings || [];
@@ -151,13 +151,13 @@ export const getAuthorNationality = async (qid: string): Promise<string | null> 
           FILTER(LANG(?countryLabel) = "fr")
         }
         `;
-        const url = `https://query.wikidata.org/sparql?query=${encodeURIComponent(sparql)}&format=json`;
+        const url = `https://query-next.wikidata.org/sparql?query=${encodeURIComponent(sparql)}&format=json`;
 
         const res = await wikidataFetch(url, {
             headers: {
                 'Accept': 'application/sparql-results+json'
             }
-        });
+        }, 25000);
 
         const data = await res.json();
         return data.results?.bindings?.[0]?.nationalities?.value || null;
@@ -183,14 +183,14 @@ export const getPrizeLaureates = async (prizeQid: string): Promise<WikidataLaure
           SERVICE wikibase:label { bd:serviceParam wikibase:language "fr,en". }
         } ORDER BY DESC(?year)
         `;
-        const url = `https://query.wikidata.org/sparql?query=${encodeURIComponent(sparql)}&format=json`;
+        const url = `https://query-next.wikidata.org/sparql?query=${encodeURIComponent(sparql)}&format=json`;
 
         console.log(`[Wikidata] Fetching laureates for prize: ${prizeQid}`);
         const res = await wikidataFetch(url, {
             headers: {
                 'Accept': 'application/sparql-results+json'
             }
-        });
+        }, 25000);
 
         const data = await res.json();
         const bindings = data.results?.bindings || [];
@@ -237,13 +237,13 @@ export const filterWikidataAuthors = async (qids: string[]): Promise<Set<string>
           }
         }
         `;
-        const url = `https://query.wikidata.org/sparql?query=${encodeURIComponent(sparql)}&format=json`;
+        const url = `https://query-next.wikidata.org/sparql?query=${encodeURIComponent(sparql)}&format=json`;
 
         const res = await wikidataFetch(url, {
             headers: {
                 'Accept': 'application/sparql-results+json'
             }
-        });
+        }, 25000);
 
         const data = await res.json();
         const bindings = data.results?.bindings || [];

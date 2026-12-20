@@ -55,7 +55,7 @@ async function getPrizeWikidataDetails(qid: string): Promise<{ inceptionYear: nu
           }
         } LIMIT 1
     `;
-    const url = `https://query.wikidata.org/sparql?query=${encodeURIComponent(sparql)}&format=json`;
+    const url = `https://query-next.wikidata.org/sparql?query=${encodeURIComponent(sparql)}&format=json`;
     const res = await fetch(url, {
       headers: {
         'User-Agent': 'QuotexApp/1.0 (contact: support@quotex.app)',

@@ -235,11 +235,15 @@ export default function BookDetailScreen() {
                       color: getStatusColor(bookInfo.readingStatus),
                     }]
                   : []),
-                ...(bookInfo.laureates?.map(laureate => ({
-                  key: `prize-${laureate.id}`,
-                  label: `${laureate.prizeName} ${laureate.year}`,
-                  color: '#EF4444',
-                })) ?? []),
+                ...(bookInfo.laureates?.map(laureate => {
+                  const rawName = laureate.prize?.name ?? laureate.prizeName ?? 'Lauréat';
+                  const shortName = rawName.replace(/^prix\s+/i, '');
+                  return {
+                    key: `prize-${laureate.id}`,
+                    label: `${shortName} ${laureate.year}`,
+                    color: '#EF4444',
+                  };
+                }) ?? []),
               ]}
             />
           </View>

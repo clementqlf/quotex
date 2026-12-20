@@ -137,8 +137,9 @@ export default function PrizeDetailScreen({ prizeId, prizeData }: PrizeDetailScr
                     const currentDesc = prize.description || '';
                     const needsDescription = currentDesc.length < 50 || currentDesc.toLowerCase() === 'prix littéraire français';
                     const needsMetadata = !prize.inceptionYear || !prize.founder;
+                    const needsLaureates = !prize.laureates || prize.laureates.length === 0;
 
-                    if (resolvedPrizeId && prize.inventaireUri && (needsDescription || needsMetadata)) {
+                    if (resolvedPrizeId && prize.inventaireUri && (needsDescription || needsMetadata || needsLaureates)) {
                         console.log('[PrizeDetail] Prize missing full metadata or description in DB, triggering backend sync...');
                         PrizeService.syncPrize({ prizeUri: prize.inventaireUri })
                             .then(() => {
