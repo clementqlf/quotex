@@ -20,3 +20,4 @@ fi
 # Install iOS pods
 cd "$CI_PRIMARY_REPOSITORY_PATH/ios"
 pod install
+
