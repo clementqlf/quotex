@@ -158,10 +158,10 @@ export default function LoginScreen() {
       if (platform === 'google') {
         await authService.signInWithGoogleNative();
       } else {
-        Alert.alert('Information', 'La connexion avec Apple nécessite un compte développeur payant.');
+        await authService.signInWithAppleNative();
       }
     } catch (error: any) {
-      if (error.code !== 'ERR_CANCELED') {
+      if (error.code !== 'ERR_CANCELED' && error.code !== 'ERR_REQUEST_CANCELED') {
         console.error(`${platform} login error:`, error);
         Alert.alert('Erreur', `La connexion avec ${platform} a échoué.`);
       }
@@ -241,6 +241,13 @@ export default function LoginScreen() {
                   title="Continuer avec Google"
                   variant="social"
                   onPress={() => handleSocialLogin('google')}
+                  style={styles.socialButton}
+                />
+
+                <Button
+                  title="Continuer avec Apple"
+                  variant="social"
+                  onPress={() => handleSocialLogin('apple')}
                   style={styles.socialButton}
                 />
               </>

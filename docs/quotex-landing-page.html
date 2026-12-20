@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0f0f0f" />
+  <meta name="description" content="Quotex — capturez, organisez et partagez les phrases qui vous inspirent." />
+  <title>Quotex — Les mots qui restent</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500;1,600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg:#0f0f0f; --surface:#1a1a1a; --surface-2:#222525; --line:#292d2e;
+      --text:#fff; --muted:#a3aaad; --soft:#737d80; --primary:#20b8cd;
+      --primary-soft:rgba(32,184,205,.12); --green:#10b981;
+      --serif:'Playfair Display', Georgia, serif; --sans:'DM Sans', sans-serif;
+      --max:1160px;
+    }
+    *{box-sizing:border-box}
+    html{scroll-behavior:smooth}
+    body{margin:0;background:var(--bg);color:var(--text);font-family:var(--sans);-webkit-font-smoothing:antialiased}
+    a{color:inherit;text-decoration:none}
+    .wrap{width:min(var(--max),calc(100% - 48px));margin:auto}
+    .nav{height:82px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(255,255,255,.06)}
+    .brand{display:flex;align-items:center;gap:11px;font-weight:700;font-size:21px;letter-spacing:-.7px}
+    .brand-mark{width:34px;height:34px;border-radius:11px;background:var(--primary);display:grid;place-items:center;color:#071719;font-family:var(--serif);font-size:24px;font-weight:700}
+    .nav-links{display:flex;align-items:center;gap:34px;color:#b5bdc0;font-size:13px}
+    .nav-links a:hover{color:white}
+    .nav-cta,.button{display:inline-flex;align-items:center;justify-content:center;gap:10px;border-radius:9px;padding:13px 19px;font-size:13px;font-weight:700;transition:.2s}
+    .nav-cta,.button.primary{background:var(--primary);color:#071719}
+    .nav-cta:hover,.button.primary:hover{background:#4bcbdc;transform:translateY(-2px)}
+    .button.secondary{border:1px solid #3b4446;color:#fff;background:rgba(255,255,255,.025)}
+    .button.secondary:hover{border-color:var(--primary);color:var(--primary)}
+    .hero{padding:88px 0 92px;display:grid;grid-template-columns:1.02fr .98fr;align-items:center;gap:58px;min-height:620px}
+    .eyebrow{display:inline-flex;align-items:center;gap:9px;color:var(--primary);font-size:11px;font-weight:700;letter-spacing:1.8px;text-transform:uppercase;margin-bottom:23px}
+    .eyebrow:before{content:"";width:22px;height:1px;background:var(--primary)}
+    h1{font:600 clamp(48px,6vw,76px)/1.07 var(--serif);letter-spacing:-2.8px;margin:0 0 24px;max-width:610px}
+    h1 em{color:var(--primary);font-weight:500}
+    .hero-copy{font-size:16px;line-height:1.8;color:var(--muted);max-width:500px;margin:0 0 32px}
+    .hero-actions{display:flex;gap:12px;flex-wrap:wrap}
+    .tiny-note{font-size:11px;color:#687275;margin-top:20px}
+    .visual{height:465px;position:relative;display:grid;place-items:center}
+    .glow{position:absolute;width:360px;height:360px;border-radius:50%;background:rgba(32,184,205,.12);filter:blur(75px)}
+    .phone{position:relative;width:245px;height:455px;border:7px solid #303638;border-radius:36px;background:#111718;box-shadow:0 35px 90px rgba(0,0,0,.55);padding:14px 13px;transform:rotate(-5deg);z-index:2}
+    .phone:before{content:"";position:absolute;top:7px;left:50%;transform:translateX(-50%);width:65px;height:13px;border-radius:20px;background:#303638}
+    .app-top{display:flex;justify-content:space-between;align-items:center;margin:17px 2px 20px;font-size:10px;color:#e8eeee}
+    .app-logo{font-weight:700;font-size:13px}.app-logo span{color:var(--primary)}
+    .app-label{font-size:8px;color:#7d898b;letter-spacing:1.4px;text-transform:uppercase;margin:0 0 8px}
+    .quote-card{background:#1b2527;border:1px solid #2b3b3e;border-radius:14px;padding:18px 15px;margin-bottom:12px}
+    .quote-mark{font:38px/ .7 var(--serif);color:var(--primary);margin-bottom:12px}
+    .quote-text{font:16px/1.48 var(--serif);color:#f4f6f5;margin-bottom:15px}
+    .quote-author{font-size:8px;color:#8e9b9d;letter-spacing:.5px}
+    .app-mini-row{display:flex;gap:8px;margin-top:12px}
+    .mini-cover{height:78px;flex:1;border-radius:8px;background:linear-gradient(145deg,#28474a,#172426);padding:9px;display:flex;align-items:end;font:10px var(--serif);color:#dce9e8}
+    .mini-cover:nth-child(2){background:linear-gradient(145deg,#4d3d34,#211b19)}
+    .mini-cover:nth-child(3){background:linear-gradient(145deg,#3e3c58,#1d1b2b)}
+    .app-nav{position:absolute;bottom:14px;left:17px;right:17px;border-top:1px solid #2b3436;padding-top:12px;display:flex;justify-content:space-around;color:#718083;font-size:8px}
+    .app-nav b{color:var(--primary)}
+    .float-card{position:absolute;z-index:3;background:#1c2223;border:1px solid #303a3c;border-radius:12px;padding:13px 16px;box-shadow:0 16px 40px #0008}
+    .float-card small{display:block;color:#899597;font-size:9px;margin-bottom:6px}
+    .float-card strong{font:16px var(--serif);color:#f5f7f6}
+    .float-one{top:74px;right:0;transform:rotate(5deg)}
+    .float-two{bottom:55px;left:0;transform:rotate(4deg)}
+    .float-two strong{font:700 11px var(--sans);color:var(--primary)}
+    .section{padding:100px 0}
+    .section-head{text-align:center;max-width:650px;margin:0 auto 52px}
+    .section-head .eyebrow{justify-content:center}
+    h2{font:600 clamp(34px,4vw,48px)/1.16 var(--serif);letter-spacing:-1.2px;margin:0 0 16px}
+    .section-head p{color:var(--muted);font-size:14px;line-height:1.8;margin:0}
+    .feature-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+    .feature{background:linear-gradient(145deg,#1a1e1f,#151718);border:1px solid var(--line);border-radius:15px;padding:27px 25px;min-height:220px}
+    .feature-icon{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;background:var(--primary-soft);color:var(--primary);font-size:19px;margin-bottom:23px}
+    .feature h3{font:600 21px var(--serif);margin:0 0 10px}
+    .feature p{font-size:13px;line-height:1.75;color:var(--muted);margin:0}
+    .story{display:grid;grid-template-columns:1fr 1fr;gap:75px;align-items:center}
+    .story-art{min-height:390px;border:1px solid #293536;border-radius:18px;background:radial-gradient(circle at 50% 45%,rgba(32,184,205,.16),transparent 56%),#14191a;display:grid;place-items:center;position:relative;overflow:hidden}
+    .paper{width:235px;min-height:275px;background:#e9e4d9;color:#242522;padding:29px 27px;box-shadow:0 22px 55px #0008;transform:rotate(-7deg);position:relative}
+    .paper:after{content:"QUOTEX / NOTES";position:absolute;bottom:18px;left:27px;font:8px var(--sans);letter-spacing:1.5px;color:#82827b}
+    .paper .paper-quote{font:23px/1.35 var(--serif);margin:22px 0}
+    .paper .paper-by{font:9px var(--sans);color:#74746e}
+    .story-copy h2{margin-bottom:20px}
+    .story-copy>p{font-size:14px;line-height:1.85;color:var(--muted);margin:0 0 25px}
+    .check-list{list-style:none;padding:0;margin:0;display:grid;gap:15px}
+    .check-list li{display:flex;gap:12px;align-items:flex-start;font-size:13px;color:#d4d9d9}
+    .check{width:19px;height:19px;flex:none;border-radius:50%;display:grid;place-items:center;background:rgba(16,185,129,.13);color:var(--green);font-size:11px}
+    .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:30px;counter-reset:step}
+    .step{border-top:1px solid #303839;padding-top:22px;counter-increment:step}
+    .step-no{font:italic 14px var(--serif);color:var(--primary);margin-bottom:24px}
+    .step-no:before{content:"0" counter(step)}
+    .step h3{font:600 22px var(--serif);margin:0 0 10px}
+    .step p{font-size:13px;line-height:1.8;color:var(--muted);margin:0}
+    .cta{padding:66px 30px;text-align:center;border:1px solid #23474b;border-radius:20px;background:radial-gradient(ellipse at 50% 0%,rgba(32,184,205,.16),transparent 65%),#151b1c}
+    .cta h2{max-width:600px;margin:0 auto 15px}
+    .cta p{font-size:14px;color:var(--muted);margin:0 auto 27px;max-width:470px;line-height:1.8}
+    footer{padding:35px 0 42px;margin-top:85px;border-top:1px solid #242829}
+    .footer-row{display:flex;align-items:center;justify-content:space-between;gap:20px}
+    .footer-copy,.footer-links{font-size:11px;color:#778184}
+    .footer-links{display:flex;gap:24px}
+    .footer-links a:hover{color:var(--primary)}
+    @media(max-width:850px){
+      .hero{grid-template-columns:1fr;gap:10px;padding:68px 0 55px;text-align:center}
+      .hero-copy{margin-left:auto;margin-right:auto}.hero-actions{justify-content:center}
+      .eyebrow{justify-content:center}.visual{max-width:520px;width:100%;margin:0 auto;height:440px}
+      .feature-grid{grid-template-columns:1fr 1fr}.story{gap:35px}
+    }
+    @media(max-width:620px){
+      .wrap{width:min(100% - 34px,var(--max))}
+      .nav{height:70px}.nav-links{display:none}.nav-cta{padding:11px 14px;font-size:11px}
+      .hero{padding-top:58px}h1{font-size:49px;letter-spacing:-2px}
+      .hero-copy{font-size:14px}.visual{height:410px;transform:scale(.92);transform-origin:top center;margin-bottom:-28px}
+      .float-one{right:-5px}.float-two{left:-7px}
+      .section{padding:72px 0}.section-head{margin-bottom:35px}
+      .feature-grid,.story,.steps{grid-template-columns:1fr}
+      .feature{min-height:0}.story-art{min-height:330px;order:2}.story-copy{order:1}
+      .steps{gap:26px}.step{padding-top:17px}
+      .cta{padding:48px 22px}
+      .footer-row{align-items:flex-start;flex-direction:column}.footer-links{flex-wrap:wrap;gap:16px}
+    }
+  </style>
+</head>
+<body>
+  <header class="wrap">
+    <nav class="nav" aria-label="Navigation principale">
+      <a class="brand" href="#accueil"><span class="brand-mark">q.</span>quotex</a>
+      <div class="nav-links">
+        <a href="#fonctionnalites">Fonctionnalités</a>
+        <a href="#experience">L'expérience</a>
+        <a href="#comment">Comment ça marche</a>
+      </div>
+      <a class="nav-cta" href="#telecharger">Découvrir Quotex <span>↗</span></a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="wrap hero" id="accueil">
+      <div>
+        <div class="eyebrow">Votre bibliothèque d'inspiration</div>
+        <h1>Les mots qui vous touchent <em>méritent de rester.</em></h1>
+        <p class="hero-copy">Capturez les phrases qui résonnent en vous, retrouvez les livres qui les ont inspirées et partagez vos découvertes avec une communauté de lecteurs.</p>
+        <div class="hero-actions">
+          <a class="button primary" href="#telecharger">Explorer l'application <span>↗</span></a>
+          <a class="button secondary" href="#fonctionnalites">En savoir plus</a>
+        </div>
+        <div class="tiny-note">Pensé pour les lecteurs, les curieux et les amoureux des mots.</div>
+      </div>
+      <div class="visual" aria-label="Aperçu de l'interface Quotex">
+        <div class="glow"></div>
+        <div class="float-card float-one"><small>Votre collection grandit</small><strong>Une phrase à la fois.</strong></div>
+        <div class="phone">
+          <div class="app-top"><span class="app-logo">quo<span>tex</span></span><span>⌕　◉</span></div>
+          <p class="app-label">Une citation pour aujourd'hui</p>
+          <div class="quote-card">
+            <div class="quote-mark">“</div>
+            <div class="quote-text">Il n'y a pas de hasard, il n'y a que des rendez-vous.</div>
+            <div class="quote-author">PAUL ÉLUARD · CITATION</div>
+          </div>
+          <p class="app-label">À retrouver dans votre bibliothèque</p>
+          <div class="app-mini-row">
+            <div class="mini-cover">Les mots<br>du cœur</div>
+            <div class="mini-cover">L'art de<br>lire</div>
+            <div class="mini-cover">Instants<br>précieux</div>
+          </div>
+          <div class="app-nav"><b>⌂ Accueil</b><span>▤ Collection</span><span>◎ Profil</span></div>
+        </div>
+        <div class="float-card float-two"><small>Capture intelligente</small><strong>✦ Votre phrase est sauvegardée</strong></div>
+      </div>
+    </section>
+
+    <section class="section" id="fonctionnalites">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="eyebrow">Tout commence par une phrase</div>
+          <h2>Vos lectures, sous un nouveau jour.</h2>
+          <p>Quotex transforme les passages que vous aimez en une collection vivante, organisée et facile à retrouver.</p>
+        </div>
+        <div class="feature-grid">
+          <article class="feature">
+            <div class="feature-icon">⌗</div>
+            <h3>Capturez en un instant</h3>
+            <p>Photographiez une page et laissez la reconnaissance de texte extraire les mots qui comptent. Vous pouvez aussi scanner le code-barres d'un livre.</p>
+          </article>
+          <article class="feature">
+            <div class="feature-icon">▤</div>
+            <h3>Enrichissez vos livres</h3>
+            <p>Retrouvez automatiquement les couvertures, résumés et informations contextuelles pour garder vos citations liées à leurs ouvrages.</p>
+          </article>
+          <article class="feature">
+            <div class="feature-icon">♡</div>
+            <h3>Partagez vos découvertes</h3>
+            <p>Découvrez les trouvailles d'autres lecteurs, échangez autour des ouvrages et faites vivre une communauté bienveillante.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="experience">
+      <div class="wrap story">
+        <div class="story-art">
+          <div class="paper">
+            <div style="font:9px DM Sans,sans-serif;letter-spacing:1.7px;color:#85857c">UNE PENSÉE À GARDER</div>
+            <div class="paper-quote">« La beauté est dans les yeux de celui qui regarde. »</div>
+            <div class="paper-by">OSCAR WILDE · VOTRE COLLECTION</div>
+          </div>
+        </div>
+        <div class="story-copy">
+          <div class="eyebrow">Une bibliothèque personnelle</div>
+          <h2>Ne perdez plus jamais une phrase qui compte.</h2>
+          <p>Un extrait découvert au détour d'une page, une idée à relire plus tard, une phrase à partager… Quotex rassemble vos inspirations au même endroit pour leur donner une place durable.</p>
+          <ul class="check-list">
+            <li><span class="check">✓</span><span>Centralisez vos citations et retrouvez-les facilement.</span></li>
+            <li><span class="check">✓</span><span>Reliez chaque extrait à son livre et à son auteur.</span></li>
+            <li><span class="check">✓</span><span>Continuez à consulter votre collection, même hors connexion.</span></li>
+            <li><span class="check">✓</span><span>Participez à un espace de partage avec avis et modération.</span></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="comment">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="eyebrow">Simple comme une bonne lecture</div>
+          <h2>De la page à votre collection.</h2>
+          <p>Quelques gestes suffisent pour garder une trace de vos plus belles découvertes.</p>
+        </div>
+        <div class="steps">
+          <article class="step"><div class="step-no"></div><h3>Capturez</h3><p>Prenez en photo le passage qui vous inspire ou scannez le code-barres de votre livre.</p></article>
+          <article class="step"><div class="step-no"></div><h3>Retrouvez</h3><p>Le texte est extrait et les informations du livre sont enrichies pour contextualiser votre citation.</p></article>
+          <article class="step"><div class="step-no"></div><h3>Collectionnez</h3><p>Organisez vos phrases préférées, retrouvez-les et partagez-les avec d'autres lecteurs.</p></article>
+        </div>
+      </div>
+    </section>
+
+    <section class="wrap" id="telecharger">
+      <div class="cta">
+        <div class="eyebrow">À vous de jouer</div>
+        <h2>Chaque lecture laisse une trace. Gardez-la.</h2>
+        <p>Faites de vos citations préférées une collection qui vous ressemble avec Quotex.</p>
+        <a class="button primary" href="mailto:contact@quotex.app?subject=Découvrir%20Quotex">Je veux découvrir Quotex <span>↗</span></a>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap footer-row">
+      <a class="brand" href="#accueil"><span class="brand-mark">q.</span>quotex</a>
+      <div class="footer-copy">© 2026 Quotex. Les mots méritent de rester.</div>
+      <div class="footer-links"><a href="#fonctionnalites">Fonctionnalités</a><a href="#experience">À propos</a><a href="mailto:contact@quotex.app">Contact</a></div>
+    </div>
+  </footer>
+</body>
+</html>

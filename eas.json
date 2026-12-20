@@ -53,7 +53,7 @@
         "track": "production"
       },
       "ios": {
-        "ascAppId": "com.quotex.app"
+        "ascAppId": "com.quotex.mobile"
       }
     },
     "staging": {
@@ -61,7 +61,7 @@
         "track": "internal"
       },
       "ios": {
-        "ascAppId": "com.quotex.app"
+        "ascAppId": "com.quotex.mobile"
       }
     }
   }
