@@ -21,7 +21,7 @@ import { useBookDetailController } from './useBookDetailController';
 export default function BookDetailScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  
+
   const {
     router,
     navigateToAuthor,
@@ -177,120 +177,120 @@ export default function BookDetailScreen() {
           <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
             <View style={{ flex: 1 }}>
               <View style={styles.section}>
-            <DetailHeroHeader
-              style={{ padding: 0 }}
-              visual={
-                <BookCover
-                  uri={bookInfo.cover}
+                <DetailHeroHeader
+                  style={{ padding: 0 }}
+                  visual={
+                    <BookCover
+                      uri={bookInfo.cover}
+                      title={bookTitle}
+                      width={100}
+                      height={150}
+                      borderRadius={8}
+                      showTitleFallback={true}
+                      fallbackIcon="book"
+                    />
+                  }
                   title={bookTitle}
-                  width={100}
-                  height={150}
-                  borderRadius={8}
-                  showTitleFallback={true}
-                  fallbackIcon="book"
-                />
-              }
-              title={bookTitle}
-              subtitle={getAuthorName(bookInfo?.author)}
-              onSubtitlePress={() => {
-                const authorName = getAuthorName(bookInfo?.author);
-                const inventaireUri = typeof bookInfo?.author === 'object' && bookInfo?.author !== null
-                  ? (bookInfo?.author as any).inventaireUri
-                  : undefined;
-                navigateToAuthor(authorName, inventaireUri);
-              }}
-              stats={
-                <DetailStatGrid
-                  variant="inline"
-                  stats={[
-                    {
-                      key: 'year',
-                      icon: <Calendar size={14} color={colors.textTertiary} />,
-                      label: 'Année',
-                      value: bookInfo.year,
-                    },
-                    {
-                      key: 'pages',
-                      icon: <BookOpen size={14} color={colors.textTertiary} />,
-                      label: 'Pages',
-                      value: bookInfo.pages ? `${bookInfo.pages} p.` : null,
-                    },
-                    {
-                      key: 'rating',
-                      icon: <Star size={14} color={colors.primary} fill={colors.primary} />,
-                      label: 'Note',
-                      value: averageRating ? `${averageRating}/5` : null,
-                    },
+                  subtitle={getAuthorName(bookInfo?.author)}
+                  onSubtitlePress={() => {
+                    const authorName = getAuthorName(bookInfo?.author);
+                    const inventaireUri = typeof bookInfo?.author === 'object' && bookInfo?.author !== null
+                      ? (bookInfo?.author as any).inventaireUri
+                      : undefined;
+                    navigateToAuthor(authorName, inventaireUri);
+                  }}
+                  stats={
+                    <DetailStatGrid
+                      variant="inline"
+                      stats={[
+                        {
+                          key: 'year',
+                          icon: <Calendar size={14} color={colors.textTertiary} />,
+                          label: 'Année',
+                          value: bookInfo.year,
+                        },
+                        {
+                          key: 'pages',
+                          icon: <BookOpen size={14} color={colors.textTertiary} />,
+                          label: 'Pages',
+                          value: bookInfo.pages ? `${bookInfo.pages} p.` : null,
+                        },
+                        {
+                          key: 'rating',
+                          icon: <Star size={14} color={colors.primary} fill={colors.primary} />,
+                          label: 'Note',
+                          value: averageRating ? `${averageRating}/5` : null,
+                        },
+                      ]}
+                    />
+                  }
+                  badges={[
+                    ...(bookInfo.genre && bookInfo.genre !== 'Unknown' && bookInfo.genre !== ''
+                      ? [{ key: 'genre', label: bookInfo.genre }]
+                      : []),
+                    ...(bookInfo.readingStatus
+                      ? [{
+                        key: 'status',
+                        label: getStatusLabel(bookInfo.readingStatus),
+                        color: getStatusColor(bookInfo.readingStatus),
+                      }]
+                      : []),
+                    ...(bookInfo.laureates?.map(laureate => {
+                      const rawName = laureate.prize?.name ?? laureate.prizeName ?? 'Lauréat';
+                      const shortName = rawName.replace(/^prix\s+/i, '');
+                      return {
+                        key: `prize-${laureate.id}`,
+                        label: `${shortName} ${laureate.year}`,
+                        color: '#EF4444',
+                      };
+                    }) ?? []),
                   ]}
                 />
-              }
-              badges={[
-                ...(bookInfo.genre && bookInfo.genre !== 'Unknown' && bookInfo.genre !== ''
-                  ? [{ key: 'genre', label: bookInfo.genre }]
-                  : []),
-                ...(bookInfo.readingStatus
-                  ? [{
-                      key: 'status',
-                      label: getStatusLabel(bookInfo.readingStatus),
-                      color: getStatusColor(bookInfo.readingStatus),
-                    }]
-                  : []),
-                ...(bookInfo.laureates?.map(laureate => {
-                  const rawName = laureate.prize?.name ?? laureate.prizeName ?? 'Lauréat';
-                  const shortName = rawName.replace(/^prix\s+/i, '');
-                  return {
-                    key: `prize-${laureate.id}`,
-                    label: `${shortName} ${laureate.year}`,
-                    color: '#EF4444',
-                  };
-                }) ?? []),
-              ]}
-            />
-          </View>
-
-          <DetailSectionGroup
-            tabs={[
-              { id: 'description', label: 'Description' },
-              { id: 'my_sheet', label: 'Ma fiche' },
-            ]}
-            activeTab={activeTab}
-            onTabChange={(tabId) => setActiveTab(tabId as any)}
-            onAddBlockPress={activeTab === 'my_sheet' ? openAddBlockModal : undefined}
-          >
-            {activeTab === 'description' ? (
-              <View style={{ gap: 6 }}>
-                {DESCRIPTION_BLOCKS.map(blockKey => (
-                  <BlockDispatcher
-                    key={blockKey}
-                    blockId={blockKey}
-                    context={augmentedBlockContext}
-                  />
-                ))}
               </View>
-            ) : (
-              <Sortable.Grid
-                columns={1}
-                data={currentTabBlocks}
-                renderItem={renderGridItem as any}
-                rowGap={6}
-                columnGap={6}
-                scrollableRef={scrollableRef}
-                autoScrollEnabled={true}
-                autoScrollActivationOffset={75}
-                onOrderChange={(params) => {
-                  const { fromIndex, toIndex } = params as { fromIndex: number; toIndex: number };
-                  handleOrderChange(fromIndex, toIndex);
-                }}
+
+              <DetailSectionGroup
+                tabs={[
+                  { id: 'description', label: 'Description' },
+                  { id: 'my_sheet', label: 'Ma fiche' },
+                ]}
+                activeTab={activeTab}
+                onTabChange={(tabId) => setActiveTab(tabId as any)}
+                onAddBlockPress={activeTab === 'my_sheet' ? openAddBlockModal : undefined}
+              >
+                {activeTab === 'description' ? (
+                  <View style={{ gap: 6 }}>
+                    {DESCRIPTION_BLOCKS.map(blockKey => (
+                      <BlockDispatcher
+                        key={blockKey}
+                        blockId={blockKey}
+                        context={augmentedBlockContext}
+                      />
+                    ))}
+                  </View>
+                ) : (
+                  <Sortable.Grid
+                    columns={1}
+                    data={currentTabBlocks}
+                    renderItem={renderGridItem as any}
+                    rowGap={6}
+                    columnGap={6}
+                    scrollableRef={scrollableRef}
+                    autoScrollEnabled={true}
+                    autoScrollActivationOffset={75}
+                    onOrderChange={(params) => {
+                      const { fromIndex, toIndex } = params as { fromIndex: number; toIndex: number };
+                      handleOrderChange(fromIndex, toIndex);
+                    }}
+                  />
+                )}
+              </DetailSectionGroup>
+              <AddBlockModal
+                visible={isAddBlockModalVisible}
+                onClose={closeAddBlockModal}
+                onSelect={handleAddBlock}
+                options={filteredBlockOptions as any}
               />
-            )}
-          </DetailSectionGroup>
-          <AddBlockModal
-            visible={isAddBlockModalVisible}
-            onClose={closeAddBlockModal}
-            onSelect={handleAddBlock}
-            options={filteredBlockOptions as any}
-          />
-          </View>
+            </View>
           </TouchableWithoutFeedback>
         </Animated.ScrollView>
 
