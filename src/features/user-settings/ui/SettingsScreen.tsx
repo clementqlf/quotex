@@ -11,8 +11,7 @@ import { useRouter } from '@/src/shared/navigation/useRouter';
 import * as WebBrowser from 'expo-web-browser';
 import { useQueryClient } from '@tanstack/react-query';
 import { OperationQueue } from '@/src/shared/lib/offline/OperationQueue';
-import * as Notifications from 'expo-notifications';
-import * as Device from 'expo-device';
+import { registerForPushNotificationsAsync } from '@/src/shared/lib/notifications';
 import * as Linking from 'expo-linking';
 import {
   Bell,
@@ -47,65 +46,6 @@ import {
 } from '@/src/shared/ui';
 import { DetailHeaderBar } from '@/src/shared/ui/details';
 
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowAlert: true,
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-    shouldShowBanner: true,
-    shouldShowList: true,
-  }),
-});
-
-async function registerForPushNotificationsAsync() {
-  if (Platform.OS === 'web') {
-    return null;
-  }
-
-  if (!Device.isDevice) {
-    Alert.alert(
-      "Simulateur détecté",
-      "Les notifications push ne sont pas prises en charge sur simulateur. Veuillez tester sur un appareil physique."
-    );
-    return null;
-  }
-
-  try {
-    const { status: existingStatus } = await Notifications.getPermissionsAsync();
-    let finalStatus = existingStatus;
-    if (existingStatus !== 'granted') {
-      const { status } = await Notifications.requestPermissionsAsync();
-      finalStatus = status;
-    }
-    if (finalStatus !== 'granted') {
-      Alert.alert(
-        "Permissions refusées",
-        "Veuillez activer les permissions de notifications dans les réglages de votre appareil pour recevoir des notifications."
-      );
-      return null;
-    }
-
-    const token = (await Notifications.getExpoPushTokenAsync({
-      projectId: 'eaa0560e-b9b6-4344-a4ab-3d9283e277f9',
-    })).data;
-    console.log('[Notifications] Token retrieved:', token);
-
-    if (Platform.OS === 'android') {
-      await Notifications.setNotificationChannelAsync('default', {
-        name: 'default',
-        importance: Notifications.AndroidImportance.MAX,
-        vibrationPattern: [0, 250, 250, 250],
-        lightColor: '#FF231F7C',
-      });
-    }
-
-    return token;
-  } catch (error) {
-    console.warn('[Notifications] Error registering for push notifications:', error);
-    return null;
-  }
-}
-
 export default function SettingsScreen() {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -124,6 +64,9 @@ export default function SettingsScreen() {
   const [globalNotificationsEnabled, setGlobalNotificationsEnabled] = React.useState(!!user?.expoPushToken);
   const [notifyOnFollow, setNotifyOnFollow] = React.useState(user?.notifyOnFollow ?? true);
   const [notifyOnLike, setNotifyOnLike] = React.useState(user?.notifyOnLike ?? true);
+  const [notifyOnComment, setNotifyOnComment] = React.useState(user?.notifyOnComment ?? true);
+  const [notifyOnNewQuote, setNotifyOnNewQuote] = React.useState(user?.notifyOnNewQuote ?? true);
+  const [notifyOnNewBook, setNotifyOnNewBook] = React.useState(user?.notifyOnNewBook ?? true);
   const [isSavingNotifications, setIsSavingNotifications] = React.useState(false);
 
 
@@ -144,6 +87,9 @@ export default function SettingsScreen() {
             expoPushToken: token,
             notifyOnFollow,
             notifyOnLike,
+            notifyOnComment,
+            notifyOnNewQuote,
+            notifyOnNewBook,
           });
           Alert.alert("Succès", "Vos préférences de notification ont été mises à jour.");
           setIsNotificationsModalVisible(false);
@@ -155,6 +101,9 @@ export default function SettingsScreen() {
           expoPushToken: null,
           notifyOnFollow,
           notifyOnLike,
+          notifyOnComment,
+          notifyOnNewQuote,
+          notifyOnNewBook,
         });
         Alert.alert("Succès", "Vos notifications push ont été désactivées.");
         setIsNotificationsModalVisible(false);
@@ -382,6 +331,9 @@ export default function SettingsScreen() {
                   setGlobalNotificationsEnabled(!!user?.expoPushToken);
                   setNotifyOnFollow(user?.notifyOnFollow ?? true);
                   setNotifyOnLike(user?.notifyOnLike ?? true);
+                  setNotifyOnComment(user?.notifyOnComment ?? true);
+                  setNotifyOnNewQuote(user?.notifyOnNewQuote ?? true);
+                  setNotifyOnNewBook(user?.notifyOnNewBook ?? true);
                   setIsNotificationsModalVisible(true);
                 }}
               />
@@ -606,6 +558,57 @@ export default function SettingsScreen() {
           <Switch
             value={notifyOnLike}
             onValueChange={setNotifyOnLike}
+            disabled={!globalNotificationsEnabled}
+          />
+        </View>
+
+        {/* Notify On Comment */}
+        <View style={[{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 12 }, !globalNotificationsEnabled && { opacity: 0.5 }]}>
+          <View style={{ flex: 1, paddingRight: 16 }}>
+            <AppText variant="body" weight="semibold" style={{ marginBottom: 4 }}>
+              Commentaires
+            </AppText>
+            <AppText variant="caption" color="tertiary" style={{ lineHeight: 16 }}>
+              {"Quand un utilisateur commente l'une de vos citations"}
+            </AppText>
+          </View>
+          <Switch
+            value={notifyOnComment}
+            onValueChange={setNotifyOnComment}
+            disabled={!globalNotificationsEnabled}
+          />
+        </View>
+
+        {/* Notify On New Quote */}
+        <View style={[{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 12 }, !globalNotificationsEnabled && { opacity: 0.5 }]}>
+          <View style={{ flex: 1, paddingRight: 16 }}>
+            <AppText variant="body" weight="semibold" style={{ marginBottom: 4 }}>
+              Nouvelles citations
+            </AppText>
+            <AppText variant="caption" color="tertiary" style={{ lineHeight: 16 }}>
+              {"Quand une personne que vous suivez publie une citation publique"}
+            </AppText>
+          </View>
+          <Switch
+            value={notifyOnNewQuote}
+            onValueChange={setNotifyOnNewQuote}
+            disabled={!globalNotificationsEnabled}
+          />
+        </View>
+
+        {/* Notify On New Book */}
+        <View style={[{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 12 }, !globalNotificationsEnabled && { opacity: 0.5 }]}>
+          <View style={{ flex: 1, paddingRight: 16 }}>
+            <AppText variant="body" weight="semibold" style={{ marginBottom: 4 }}>
+              Nouveaux livres
+            </AppText>
+            <AppText variant="caption" color="tertiary" style={{ lineHeight: 16 }}>
+              {"Quand une personne que vous suivez publie un nouveau livre"}
+            </AppText>
+          </View>
+          <Switch
+            value={notifyOnNewBook}
+            onValueChange={setNotifyOnNewBook}
             disabled={!globalNotificationsEnabled}
           />
         </View>

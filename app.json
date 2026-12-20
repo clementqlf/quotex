@@ -104,7 +104,8 @@
         }
       ],
       "@sentry/react-native",
-      "expo-status-bar"
+      "expo-status-bar",
+      "expo-notifications"
     ],
     "updates": {
       "url": "https://u.expo.dev/@quotex/quotex",

@@ -17,6 +17,9 @@ export interface User {
   expoPushToken?: string; // Token de notification push Expo
   notifyOnFollow?: boolean; // Notification push lors d'un nouvel abonnement
   notifyOnLike?: boolean; // Notification push lors d'un j'aime
+  notifyOnComment?: boolean; // Notification push lors d'un commentaire
+  notifyOnNewQuote?: boolean; // Notification push lors d'une nouvelle citation publique d'un suivi
+  notifyOnNewBook?: boolean; // Notification push lors d'un nouveau livre d'un suivi
 }
 
 // DTO pour créer un utilisateur
@@ -48,6 +51,9 @@ export interface ServerUserData {
   expoPushToken?: string;
   notifyOnFollow?: boolean;
   notifyOnLike?: boolean;
+  notifyOnComment?: boolean;
+  notifyOnNewQuote?: boolean;
+  notifyOnNewBook?: boolean;
   // Champs supplémentaires non typés - limités à string, number, boolean ou undefined
   [key: string]: string | number | boolean | undefined;
 }
@@ -67,6 +73,9 @@ export class UserFactory {
       following: 0,
       notifyOnFollow: true,
       notifyOnLike: true,
+      notifyOnComment: true,
+      notifyOnNewQuote: true,
+      notifyOnNewBook: true,
     };
   }
 
@@ -84,6 +93,9 @@ export class UserFactory {
       expoPushToken: typeof data.expoPushToken === 'string' ? data.expoPushToken : undefined,
       notifyOnFollow: typeof data.notifyOnFollow === 'boolean' ? data.notifyOnFollow : true,
       notifyOnLike: typeof data.notifyOnLike === 'boolean' ? data.notifyOnLike : true,
+      notifyOnComment: typeof data.notifyOnComment === 'boolean' ? data.notifyOnComment : true,
+      notifyOnNewQuote: typeof data.notifyOnNewQuote === 'boolean' ? data.notifyOnNewQuote : true,
+      notifyOnNewBook: typeof data.notifyOnNewBook === 'boolean' ? data.notifyOnNewBook : true,
     };
   }
 }
