@@ -236,7 +236,7 @@ export default function BookDetailScreen() {
                       }]
                       : []),
                     ...(bookInfo.laureates?.map(laureate => {
-                      const rawName = laureate.prize?.name ?? laureate.prizeName ?? 'Lauréat';
+                      const rawName = laureate.prizeName ?? 'Lauréat';
                       const shortName = rawName.replace(/^prix\s+/i, '');
                       return {
                         key: `prize-${laureate.id}`,

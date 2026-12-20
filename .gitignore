@@ -41,3 +41,5 @@ android/app/.cxx/
 
 .env.local
 sentry.properties
+!ios/sentry.properties
+!/sentry.properties
