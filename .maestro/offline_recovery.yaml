@@ -1,4 +1,4 @@
-appId: com.quotex.app
+appId: com.quotex.mobile.dev
 ---
 - launchApp
 - tapOn: { id: "toggle-offline-mode" }
