@@ -2,7 +2,13 @@ name: Quotex CI/CD
 on:
   push:
     branches: ['**']
+    tags: ['v*']
+  pull_request:
+    branches: [main, develop]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -79,7 +85,7 @@ jobs:
   maestro-e2e:
     name: Run Maestro E2E Tests
     needs: test
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v*'
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     uses: ./.github/workflows/maestro-e2e.yml
     secrets: inherit
 
@@ -109,40 +115,10 @@ jobs:
           EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_DEV_KEY }}
           EXPO_PUBLIC_API_BASE_URL: ${{ secrets.SUPABASE_DEV_URL }}/functions/v1
 
-  build-prod:
-    name: Build Production
-    needs: test
-    if: github.ref == 'refs/tags/v*'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build production
-        run: npx eas-cli build --profile production --platform all --non-interactive
-        env:
-          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_PROD_URL }}
-          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_PROD_KEY }}
-          EXPO_PUBLIC_API_BASE_URL: ${{ secrets.SUPABASE_PROD_URL }}/functions/v1
-
-      - name: Submit to stores
-        run: npx eas-cli submit --profile production --non-interactive
-        env:
-          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-
   notify-email:
     name: Notify Email
-    needs: [test, deploy-supabase, build-dev, build-prod]
-    if: always()
+    needs: [test, deploy-supabase, build-dev]
+    if: always() && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - name: Send email notification
@@ -160,4 +136,4 @@ jobs:
             - Tests unitaires (Jest) : ${{ needs.test.result }}
             - Déploiement Supabase : ${{ needs.deploy-supabase.result }}
             - Build Dev : ${{ needs.build-dev.result }}
-            - Build Prod : ${{ needs.build-prod.result }}
+            - Build iOS/TestFlight : géré par Xcode Cloud

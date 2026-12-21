@@ -120,6 +120,20 @@ Pour l'activer :
 
 Les secrets de runtime des Edge Functions, notamment `DATABASE_URL`, doivent rester configurés dans les paramètres de chaque projet Supabase et ne doivent pas être ajoutés au dépôt.
 
+## 🚀 Livraison iOS sur TestFlight avec Xcode Cloud
+
+Les pull requests vers `main` et `develop` exécutent lint, vérification TypeScript et tests Jest dans GitHub Actions. Xcode Cloud prend en charge les archives iOS et leur distribution à TestFlight; EAS reste disponible pour les builds Android.
+
+Dans **App Store Connect → Xcode Cloud**, configurez un workflow qui :
+
+* utilise le scheme partagé `Quotex`;
+* démarre sur les changements de tags correspondant à `v*`;
+* archive la configuration `Release` et distribue le build au groupe de testeurs TestFlight souhaité.
+
+Le tag doit respecter `vMAJOR.MINOR.PATCH` (par exemple `v1.0.1`). Le script [ci_post_clone.sh](./ios/ci_scripts/ci_post_clone.sh) applique cette version au projet iOS. Xcode Cloud attribue les numéros de build; la nouvelle version `1.0.1` évite le conflit avec la livraison existante `1.0.0 (7)`.
+
+Configurez la signature et la distribution TestFlight dans Xcode Cloud/App Store Connect. Protégez `main` et `develop` dans GitHub en exigeant le check `Run Tests` et une revue avant fusion.
+
 ---
 
 ## 🤖 Directives Importantes pour les Agents IA (LLM)
