@@ -263,7 +263,7 @@ export default function PrizeDetailScreen({ prizeId, prizeData }: PrizeDetailScr
                     <View style={styles.laureateCardInfo}>
                         <View style={styles.laureateCardHeader}>
                             <View style={{ flex: 1, marginRight: 8 }}>
-                                {item.book?.title ? (
+                                {item.book ? (
                                     <TouchableOpacity
                                         onPress={() => navigateToBook(item.book!.id ?? item.book!.title, bookInventaireUri)}
                                         accessible={true}
@@ -273,18 +273,6 @@ export default function PrizeDetailScreen({ prizeId, prizeData }: PrizeDetailScr
                                     >
                                         <AppText style={styles.laureateBookTitle} numberOfLines={2}>
                                             {item.book.title}
-                                        </AppText>
-                                    </TouchableOpacity>
-                                ) : authorName ? (
-                                    <TouchableOpacity
-                                        onPress={() => navigateToAuthor(authorName, authorInventaireUri)}
-                                        accessible={true}
-                                        accessibilityLabel={`Voir les œuvres de ${authorName}`}
-                                        accessibilityRole="button"
-                                        testID="laureate-author-works"
-                                    >
-                                        <AppText style={styles.laureateBookTitle} numberOfLines={2}>
-                                            Voir les œuvres de {authorName}
                                         </AppText>
                                     </TouchableOpacity>
                                 ) : (
