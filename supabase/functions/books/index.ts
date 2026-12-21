@@ -369,10 +369,12 @@ serve(async (req: Request) => {
           ${bookData.rating || 0}, ${buyLinksJson}, ${isVerified}, ${importSource},
           ${initialMetadataSources}::jsonb
         )
+        ON CONFLICT ("inventaireUri") DO UPDATE
+        SET "inventaireUri" = EXCLUDED."inventaireUri"
         RETURNING *
       `;
       const newBook = newBookRows[0];
-      console.warn('[books/import] new book inserted', {
+      console.warn('[books/import] book insert resolved', {
         id: newBook.id,
         title: newBook.title,
         inventaireUri: newBook.inventaireUri,

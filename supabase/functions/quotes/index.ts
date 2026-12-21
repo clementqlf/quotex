@@ -309,10 +309,13 @@ async function performQuoteAnalysis(quoteId: number) {
             // It's a new book, but verified via Inventaire!
             const bookRows = await sql`
               INSERT INTO "Book" (title, "authorId", "inventaireUri", "isEnriching")
-              VALUES (${recTitle}, ${authorIdVal}, ${uri}, true) RETURNING *
+              VALUES (${recTitle}, ${authorIdVal}, ${uri}, true)
+              ON CONFLICT ("inventaireUri") DO UPDATE
+              SET "inventaireUri" = EXCLUDED."inventaireUri"
+              RETURNING *
             `;
             bookRecord = bookRows[0];
-            console.log(`[Quotes] Created new verified book record for "${recTitle}" (URI: ${uri}) (ID: ${bookRecord.id})`);
+            console.log(`[Quotes] Resolved verified book record for "${recTitle}" (URI: ${uri}) (ID: ${bookRecord.id})`);
           }
         }
 
@@ -605,7 +608,10 @@ serve(async (req: Request) => {
                 console.log(`[Quotes] Creating new book with Inventaire URI: ${uri}`);
                 bookRows = await sql`
                   INSERT INTO "Book" (title, "authorId", "inventaireUri", "isEnriching")
-                  VALUES (${bookTitle}, ${authorIdVal}, ${uri}, true) RETURNING *
+                  VALUES (${bookTitle}, ${authorIdVal}, ${uri}, true)
+                  ON CONFLICT ("inventaireUri") DO UPDATE
+                  SET "inventaireUri" = EXCLUDED."inventaireUri"
+                  RETURNING *
                 `;
                 // Trigger enrichment in background - modal closes immediately
                 waitUntil(enrichBookWithInventaire(bookRows[0].id));
@@ -946,7 +952,13 @@ serve(async (req: Request) => {
                   if (existingWithUri.length > 0) {
                     bRows = existingWithUri;
                   } else {
-                    bRows = await sql`INSERT INTO "Book" (title, "authorId", "inventaireUri", "isEnriching") VALUES (${newBookTitle}, ${authorIdVal}, ${uri}, true) RETURNING id`;
+                    bRows = await sql`
+                      INSERT INTO "Book" (title, "authorId", "inventaireUri", "isEnriching")
+                      VALUES (${newBookTitle}, ${authorIdVal}, ${uri}, true)
+                      ON CONFLICT ("inventaireUri") DO UPDATE
+                      SET "inventaireUri" = EXCLUDED."inventaireUri"
+                      RETURNING id
+                    `;
                   }
                 }
               }
@@ -993,7 +1005,13 @@ serve(async (req: Request) => {
                   if (existingWithUri.length > 0) {
                     bRows = existingWithUri;
                   } else {
-                    bRows = await sql`INSERT INTO "Book" (title, "authorId", "inventaireUri", "isEnriching") VALUES (${currentBookTitle}, ${authorId}, ${uri}, true) RETURNING id`;
+                    bRows = await sql`
+                      INSERT INTO "Book" (title, "authorId", "inventaireUri", "isEnriching")
+                      VALUES (${currentBookTitle}, ${authorId}, ${uri}, true)
+                      ON CONFLICT ("inventaireUri") DO UPDATE
+                      SET "inventaireUri" = EXCLUDED."inventaireUri"
+                      RETURNING id
+                    `;
                   }
                 }
               }

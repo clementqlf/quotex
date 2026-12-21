@@ -562,6 +562,7 @@ export const discoverAuthorWorks = async (authorId: number, authorUri?: string):
             SELECT id, "inventaireUri", "openLibraryId" FROM "Book"
             WHERE "inventaireUri" = ${wUri}
             OR (title = ${bookTitle} AND "authorId" = ${authorId})
+            ORDER BY ("inventaireUri" = ${wUri}) DESC NULLS LAST
             LIMIT 1
           `;
 
@@ -570,10 +571,10 @@ export const discoverAuthorWorks = async (authorId: number, authorUri?: string):
               await sql`
                 INSERT INTO "Book" (title, "authorId", "inventaireUri", cover, year, description, genre, "openLibraryId")
                 VALUES (${bookTitle}, ${authorId}, ${wUri}, ${cover}, ${year}, '', ${w.genres || ''}, ${w.openLibraryId || null})
+                ON CONFLICT ("inventaireUri") DO NOTHING
               `;
             } catch (err) {
-              const pgErr = err as { code?: string };
-              if (pgErr.code !== '23505') console.error(`[Inventaire] Failed to create book ${bookTitle} from Wikidata fallback:`, err);
+              console.error(`[Inventaire] Failed to create book ${bookTitle} from Wikidata fallback:`, err);
             }
           } else {
             const updates: Record<string, any> = {};
@@ -581,7 +582,9 @@ export const discoverAuthorWorks = async (authorId: number, authorUri?: string):
             if (!existing[0].openLibraryId && w.openLibraryId) updates.openLibraryId = w.openLibraryId;
             
             if (Object.keys(updates).length > 0) {
-              await sql`UPDATE "Book" SET ${sql(updates)} WHERE id = ${existing[0].id}`.catch(() => {});
+              await sql`UPDATE "Book" SET ${sql(updates)} WHERE id = ${existing[0].id}`.catch((err) => {
+                console.error(`[Inventaire] Failed to update discovered book ${existing[0].id}:`, err);
+              });
             }
           }
         }
@@ -664,6 +667,7 @@ export const discoverAuthorWorks = async (authorId: number, authorUri?: string):
             SELECT id, "inventaireUri" FROM "Book"
             WHERE "inventaireUri" = ${wUri}
             OR (title = ${bookTitle} AND "authorId" = ${authorId})
+            ORDER BY ("inventaireUri" = ${wUri}) DESC NULLS LAST
             LIMIT 1
           `;
 
@@ -672,13 +676,15 @@ export const discoverAuthorWorks = async (authorId: number, authorUri?: string):
               await sql`
                 INSERT INTO "Book" (title, "authorId", "inventaireUri", cover, year, description, genre)
                 VALUES (${bookTitle}, ${authorId}, ${wUri}, ${finalCover}, ${(details as any).year ?? 0}, '', '')
+                ON CONFLICT ("inventaireUri") DO NOTHING
               `;
             } catch (err) {
-              const pgErr = err as { code?: string };
-              if (pgErr.code !== '23505') console.error(`[Inventaire] Failed to create book ${bookTitle}:`, err);
+              console.error(`[Inventaire] Failed to create book ${bookTitle}:`, err);
             }
           } else if (!existing[0].inventaireUri) {
-            await sql`UPDATE "Book" SET "inventaireUri" = ${wUri} WHERE id = ${existing[0].id}`.catch(() => {});
+            await sql`UPDATE "Book" SET "inventaireUri" = ${wUri} WHERE id = ${existing[0].id}`.catch((err) => {
+              console.error(`[Inventaire] Failed to set Inventaire URI for book ${existing[0].id}:`, err);
+            });
           }
         }
       }

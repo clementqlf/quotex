@@ -253,7 +253,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - ExpoModulesJSI (57.0.4):
+  - ExpoModulesJSI (57.0.8):
     - React-Core
     - ReactCommon
   - ExpoModulesWorklets (57.0.7):
@@ -3332,7 +3332,7 @@ SPEC CHECKSUMS:
   ExpoLinking: 5a796f9284535c0349537a844dd40680229b7fcb
   ExpoLogBox: 8a3cfa2897e088083cd49fc1ff7fdb2de4385547
   ExpoModulesCore: b3d6facb49960b0feaca8488be5fa6e618c465ef
-  ExpoModulesJSI: 3accd404d715d63e7b04015d20c857e903e3bc73
+  ExpoModulesJSI: 4f849c58e99b57c2438b21ed6bc2fcb6f984a0d1
   ExpoModulesWorklets: b21b8f233b5fd71ca74327217601fa4ead9ddaaf
   ExpoModulesWorkletsAdapter: fbbef35a631ee8ae3f76e3e2133a3158f7c83e24
   ExpoNetwork: 973d523fe9b1f99223dd945fed9ad1226ae64920
