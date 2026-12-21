@@ -3414,7 +3414,7 @@ SPEC CHECKSUMS:
   react-native-netinfo: a05f9b897e76ad24b53f615fed1cbb731932363d
   react-native-pager-view: 583ed48cc9e4a5d11b3d7bfb6f2f319c929f50e7
   react-native-safe-area-context: ba7283e541a5f57c6b27a7e33f2c40b8977888c0
-  react-native-skia: ebef3d06fcc4838d53310e7a47625aafa8061216
+  react-native-skia: 9fffd31edaaee80cf18a774b30b53be9fe29b5be
   react-native-webview: 2a4da2e03d3ec2c731c4d1a389cb86aaa4902167
   react-native-worklets-core: c39f6043ebcc3885ad718b744c25886ae75c10e4
   React-NativeModulesApple: a092d89b58f635ebfab88048b0eda9fb516819fd
@@ -3471,6 +3471,6 @@ SPEC CHECKSUMS:
   VisionCamera: 2140384716600ebf9e8f5b2b604a1fb38fb8fe87
   Yoga: c30c859b7e9b75e547b600b486fe33165f60de00
 
-PODFILE CHECKSUM: 8d25707847ed6714cc83a134dfae9d599c4c83a0
+PODFILE CHECKSUM: 7e52cfdcdeb2962fe05af16fcad6ab263a8740ae
 
 COCOAPODS: 1.16.2

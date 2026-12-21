@@ -7,6 +7,27 @@ require File.join(File.dirname(`node --print "require.resolve('react-native/pack
 require 'json'
 podfile_properties = JSON.parse(File.read(File.join(__dir__, 'Podfile.properties.json'))) rescue {}
 
+skia_podspec_path = File.expand_path(
+  '../node_modules/@shopify/react-native-skia/react-native-skia.podspec',
+  __dir__,
+)
+raise "Could not find React Native Skia podspec: #{skia_podspec_path}" unless File.file?(skia_podspec_path)
+
+skia_podspec = File.read(skia_podspec_path)
+unless skia_podspec.include?('"$(PODS_TARGET_SRCROOT)/cpp/api"')
+  search_path_anchor = '"$(PODS_TARGET_SRCROOT)/cpp"'
+  search_paths = [
+    search_path_anchor,
+    '"$(PODS_TARGET_SRCROOT)/cpp/api"',
+    '"$(PODS_TARGET_SRCROOT)/cpp/skia"',
+    '"$(PODS_TARGET_SRCROOT)/cpp/api/third_party"',
+  ].join(' ')
+  patched_podspec = skia_podspec.sub(search_path_anchor, search_paths)
+  raise 'Could not add React Native Skia header search paths to its podspec.' if patched_podspec == skia_podspec
+
+  File.write(skia_podspec_path, patched_podspec)
+end
+
 def ccache_enabled?(podfile_properties)
   # Environment variable takes precedence
   return ENV['USE_CCACHE'] == '1' if ENV['USE_CCACHE']
