@@ -18,12 +18,18 @@ appId: com.quotex.app
     id: "sync-pending-badge"
 - tapOn:
     id: "toggle-offline-mode"
-- assertVisible:
-    id: "sync-started-indicator"
+- extendedWaitUntil:
+    visible:
+      id: "sync-started-indicator"
     timeout: 5000
 - assertVisible:
-    id: "sync-complete-toast"
+    id: "sync-started-indicator"
+- extendedWaitUntil:
+    visible:
+      id: "sync-complete-toast"
     timeout: 20000
+- assertVisible:
+    id: "sync-complete-toast"
 - scrollUntilVisible:
     element: { id: "quote-card-Test offline quote" }
     direction: DOWN

@@ -1,9 +1,12 @@
 appId: com.quotex.app
 ---
 - launchApp
+- extendedWaitUntil:
+    visible:
+      id: "home-screen"
+    timeout: 10000
 - assertVisible:
     id: "home-screen"
-    timeout: 10000
 - tapOn:
     id: "scan-tab"
 - tapOn:
@@ -11,12 +14,18 @@ appId: com.quotex.app
     optional: true
 - tapOn:
     id: "camera-capture-button"
+- extendedWaitUntil:
+    visible:
+      id: "ocr-processing-indicator"
+    timeout: 30000
 - assertVisible:
     id: "ocr-processing-indicator"
-    timeout: 30000
+- extendedWaitUntil:
+    notVisible:
+      id: "ocr-processing-indicator"
+    timeout: 35000
 - assertNotVisible:
     id: "ocr-processing-indicator"
-    timeout: 35000
 - assertVisible:
     id: "quote-preview"
 - tapOn:
