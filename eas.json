@@ -20,6 +20,14 @@
         "EXPO_PUBLIC_API_BASE_URL": "https://neurbzkkfxrjzjykthtn.supabase.co/functions/v1"
       }
     },
+    "e2e": {
+      "extends": "development",
+      "developmentClient": false,
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      }
+    },
     "staging": {
       "distribution": "internal",
       "android": {

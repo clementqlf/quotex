@@ -72,6 +72,7 @@ export default function LoginPasswordScreen() {
           <Input
             leftIcon={<Mail size={20} color={colors.textTertiary} />}
             placeholder="Email"
+            testID="login-email-input"
             value={userEmail}
             onChangeText={setUserEmail}
             autoCapitalize="none"
@@ -81,6 +82,7 @@ export default function LoginPasswordScreen() {
           <Input
             leftIcon={<Lock size={20} color={colors.textTertiary} />}
             placeholder="Mot de passe"
+            testID="login-password-input"
             value={password}
             onChangeText={setPassword}
             secureTextEntry
@@ -98,6 +100,7 @@ export default function LoginPasswordScreen() {
 
           <Button
             title="Se connecter"
+            testID="login-submit-button"
             rightIcon={<ArrowRight size={20} color="#FFF" />}
             isLoading={isLoading}
             disabled={isLoading}

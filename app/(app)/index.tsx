@@ -22,7 +22,7 @@ export default function Index() {
   useAppTour();
 
   return (
-    <View style={{ flex: 1 }}>
+    <View style={{ flex: 1 }} testID="app-home-screen">
       <PagerView
         ref={pagerRef}
         style={styles.pagerView}
