@@ -19,7 +19,7 @@ Les tags `v*` ne déclenchent pas de build de production dans le workflow actuel
 
 ## 1. Préparer l’environnement
 
-La version de Node.js est définie dans `.nvmrc` et vaut actuellement `20`. Les workflows GitHub Actions et le script Xcode Cloud utilisent cette même version.
+La version de Node.js est définie dans `.nvmrc` et vaut actuellement `22`, car les packages Supabase du lockfile exigent Node.js 22 ou supérieur. Les workflows GitHub Actions et le script Xcode Cloud utilisent cette même version.
 
 ```bash
 npm ci

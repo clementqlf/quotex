@@ -11,7 +11,7 @@ fi
 NODE_VERSION="$(cat .nvmrc)"
 case "$NODE_VERSION" in
   ''|*[!0-9]*)
-    echo ".nvmrc must contain only a Node.js major version (for example 20)." >&2
+    echo ".nvmrc must contain only a Node.js major version (for example 22)." >&2
     exit 1
     ;;
 esac
