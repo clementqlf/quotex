@@ -1,4 +1,7 @@
 {
+  "cli": {
+    "appVersionSource": "remote"
+  },
   "build": {
     "development": {
       "developmentClient": true,
@@ -34,6 +37,7 @@
     },
     "production": {
       "distribution": "store",
+      "autoIncrement": true,
       "android": {
         "buildType": "app-bundle"
       },
@@ -52,17 +56,11 @@
     "production": {
       "android": {
         "track": "production"
-      },
-      "ios": {
-        "ascAppId": "com.quotex.mobile"
       }
     },
     "staging": {
       "android": {
         "track": "internal"
-      },
-      "ios": {
-        "ascAppId": "com.quotex.mobile"
       }
     }
   }
