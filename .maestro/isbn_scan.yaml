@@ -6,14 +6,20 @@ appId: com.quotex.app
 - tapOn:
     id: "camera-permission-allow"
     optional: true
+- extendedWaitUntil:
+    visible:
+      id: "camera-preview"
+    timeout: 5000
 - assertVisible:
     id: "camera-preview"
-    timeout: 5000
 - tapOn:
     id: "camera-capture-button"
+- extendedWaitUntil:
+    visible:
+      id: "isbn-detected-modal"
+    timeout: 10000
 - assertVisible:
     id: "isbn-detected-modal"
-    timeout: 10000
 - assertVisible:
     id: "book-title-from-isbn"
 - tapOn:

@@ -1,9 +1,12 @@
 appId: com.quotex.app
 ---
 - launchApp
+- extendedWaitUntil:
+    visible:
+      id: "my-quotes-tab"
+    timeout: 10000
 - assertVisible:
     id: "my-quotes-tab"
-    timeout: 10000
 - tapOn:
     id: "add-quote-button"
 - inputText:
