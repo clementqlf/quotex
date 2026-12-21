@@ -2,6 +2,10 @@
 
 export const formatBook = (book: any, userId: string | number | null = 0) => {
   if (!book) return null;
+  const formattedBook = { ...book };
+  delete formattedBook.enrichmentStartedAt;
+  delete formattedBook.enrichmentLockId;
+
   let buyLinks = [];
   try {
     if (book.buyLinks && typeof book.buyLinks === 'string' && book.buyLinks.trim().length > 0) {
@@ -15,7 +19,7 @@ export const formatBook = (book: any, userId: string | number | null = 0) => {
 
   const userLink = book.users?.find((u: any) => u.userId === userId);
   return {
-    ...book,
+    ...formattedBook,
     isSaved: !!userLink,
     readingStatus: userLink?.status || null,
     buyLinks,

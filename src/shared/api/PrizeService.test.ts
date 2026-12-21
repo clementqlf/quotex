@@ -101,5 +101,11 @@ describe('PrizeService', () => {
 
       await expect(PrizeService.syncPrize({})).rejects.toThrow('Functions error');
     });
+
+    it('should throw if invocation succeeds without returning data', async () => {
+      mockInvoke.mockResolvedValue({ data: null, error: null });
+
+      await expect(PrizeService.syncPrize({})).rejects.toThrow('Prize sync returned no data');
+    });
   });
 });

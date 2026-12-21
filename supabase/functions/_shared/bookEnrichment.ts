@@ -31,6 +31,31 @@ interface BookWithAuthor {
 }
 
 export const bookEnrichmentQueue: Set<number> = new Set();
+const BOOK_ENRICHMENT_LEASE_MINUTES = 15;
+
+const acquireBookEnrichmentLock = async (bookId: number): Promise<string | null> => {
+  const lockId = crypto.randomUUID();
+  const rows = await sql`
+    UPDATE "Book"
+    SET "isEnriching" = true, "enrichmentStartedAt" = now(), "enrichmentLockId" = ${lockId}::uuid
+    WHERE id = ${bookId}
+      AND (
+        "isEnriching" = false
+        OR "enrichmentStartedAt" IS NULL
+        OR "enrichmentStartedAt" < now() - (${BOOK_ENRICHMENT_LEASE_MINUTES} * interval '1 minute')
+      )
+    RETURNING id
+  `;
+  return rows.length ? lockId : null;
+};
+
+const releaseBookEnrichmentLock = async (bookId: number, lockId: string): Promise<void> => {
+  await sql`
+    UPDATE "Book"
+    SET "isEnriching" = false, "enrichmentStartedAt" = NULL, "enrichmentLockId" = NULL
+    WHERE id = ${bookId} AND "enrichmentLockId" = ${lockId}::uuid
+  `;
+};
 
 export const enrichBookWithInventaire = async (bookId: number): Promise<boolean | null> => {
   if (bookEnrichmentQueue.has(bookId)) {
@@ -39,10 +64,20 @@ export const enrichBookWithInventaire = async (bookId: number): Promise<boolean 
   }
   bookEnrichmentQueue.add(bookId);
   console.log(`[BookEnrichment] Queue add: ${bookId} (size: ${bookEnrichmentQueue.size})`);
+  let lockId: string | null = null;
   try {
+    lockId = await acquireBookEnrichmentLock(bookId);
+    if (!lockId) {
+      console.log(`[BookEnrichment] Another worker is enriching book ${bookId}. Skipping.`);
+      return null;
+    }
     return await enrichBookWithInventaireInternal(bookId);
   } finally {
-    bookEnrichmentQueue.delete(bookId);
+    try {
+      if (lockId) await releaseBookEnrichmentLock(bookId, lockId);
+    } finally {
+      bookEnrichmentQueue.delete(bookId);
+    }
   }
 };
 
@@ -61,11 +96,10 @@ const enrichBookWithInventaireInternal = async (bookId: number, force = false): 
 
     if (!force && !isIncomplete && Date.now() - lastEnriched < SEVEN_DAYS) {
       console.log(`[BookEnrichment] Book "${book.title}" recently enriched & complete. Skipping.`);
-      await sql`UPDATE "Book" SET "isEnriching" = false WHERE id = ${bookId}`.catch(() => {});
       return null;
     }
 
-    await sql`UPDATE "Book" SET "isEnriching" = true, "lastEnrichedAt" = now() WHERE id = ${bookId}`.catch(() => {});
+    await sql`UPDATE "Book" SET "lastEnrichedAt" = now() WHERE id = ${bookId}`;
 
     let enriched = null;
     let authorName = (book.author as any)?.name || '';
@@ -188,8 +222,7 @@ const enrichBookWithInventaireInternal = async (bookId: number, force = false): 
     console.error(`[BookEnrichment] Error for book ${bookId}:`, e);
     return null;
   } finally {
-    console.log(`[BookEnrichment] Final flag reset for book ${bookId}`);
-    await sql`UPDATE "Book" SET "isEnriching" = false WHERE id = ${bookId}`.catch(() => {});
+    console.log(`[BookEnrichment] Enrichment work finished for book ${bookId}`);
   }
 };
 
@@ -200,7 +233,14 @@ export const discoverAndEnrichBook = async (bookId: number): Promise<void> => {
   }
   bookEnrichmentQueue.add(bookId);
 
+  let lockId: string | null = null;
   try {
+    lockId = await acquireBookEnrichmentLock(bookId);
+    if (!lockId) {
+      console.log(`[BookEnrichment/Discovery] Another worker is enriching book ${bookId}. Skipping.`);
+      return;
+    }
+
     const rows = await sql`
       SELECT b.*, row_to_json(a) as author FROM "Book" b
       LEFT JOIN "Author" a ON a.id = b."authorId"
@@ -217,12 +257,10 @@ export const discoverAndEnrichBook = async (bookId: number): Promise<void> => {
     const lastEnriched = book.lastEnrichedAt ? new Date(book.lastEnrichedAt).getTime() : 0;
     if (Date.now() - lastEnriched < SEVEN_DAYS) {
       console.log(`[BookEnrichment/Discovery] Book "${book.title}" recently enriched/attempted. Skipping.`);
-      // Ensure isEnriching is false if it was set
-      await sql`UPDATE "Book" SET "isEnriching" = false WHERE id = ${bookId}`.catch(() => {});
       return;
     }
 
-    await sql`UPDATE "Book" SET "isEnriching" = true, "lastEnrichedAt" = now() WHERE id = ${bookId}`.catch(() => {});
+    await sql`UPDATE "Book" SET "lastEnrichedAt" = now() WHERE id = ${bookId}`;
 
     if (book.inventaireUri) {
       await enrichBookWithInventaireInternal(bookId, true);
@@ -257,8 +295,10 @@ export const discoverAndEnrichBook = async (bookId: number): Promise<void> => {
   } catch (e) {
     console.error(`[BookEnrichment/Discovery] Error for book ${bookId}:`, e);
   } finally {
-    console.log(`[BookEnrichment/Discovery] Final flag reset for book ${bookId}`);
-    await sql`UPDATE "Book" SET "isEnriching" = false WHERE id = ${bookId}`.catch(() => {});
-    bookEnrichmentQueue.delete(bookId);
+    try {
+      if (lockId) await releaseBookEnrichmentLock(bookId, lockId);
+    } finally {
+      bookEnrichmentQueue.delete(bookId);
+    }
   }
 };

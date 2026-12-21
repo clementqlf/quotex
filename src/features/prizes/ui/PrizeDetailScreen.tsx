@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTheme } from '@/src/app/providers/ThemeContext';
 import { AppText, Badge, Button, IconButton } from '@/src/shared/ui';
 import { PrizeSkeleton } from '@/src/shared/ui/skeletons/PrizeSkeleton';
-import { httpClient } from '@/src/shared/api/HttpClient';
+import { EnrichmentService } from '@/src/shared/api/EnrichmentService';
 import { PrizeService } from '@/src/shared/api/PrizeService';
 import { LiteraryPrize, LiteraryPrizeLaureate } from '@/src/shared/api/types';
 import { AboutBlock } from '@/src/shared/ui/blocks/AboutBlock';
@@ -11,7 +11,7 @@ import { ThemeColors, tokens as defaultTokens } from '@/src/shared/theme';
 import { FlashList } from '@shopify/flash-list';
 import { useFocusEffect } from 'expo-router'; import { useRouter } from '@/src/shared/navigation/useRouter';
 import { ArrowLeft, Award, BookOpen } from 'lucide-react-native';
-import React, { useRef, useState } from 'react';
+import React, { useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -43,9 +43,6 @@ export default function PrizeDetailScreen({ prizeId, prizeData }: PrizeDetailScr
     const [isFetchingMore, setIsFetchingMore] = useState(false);
     const [hasMore, setHasMore] = useState(true);
     const BATCH_SIZE = 25;
-    // Track which book IDs are currently being enriched to avoid duplicate calls
-    const enrichingBookIds = useRef<Set<number>>(new Set());
-
     // Use TanStack Query for prize data
     const { data: prize, isLoading: isLoadingQuery } = useQuery({
       queryKey: ['prize', resolvedPrizeId],
@@ -63,39 +60,39 @@ export default function PrizeDetailScreen({ prizeId, prizeData }: PrizeDetailScr
      * without any reload or loading indicator.
      */
     const enrichMissingCovers = React.useCallback(async (laureates: LiteraryPrizeLaureate[]) => {
-        const booksToEnrich = laureates.filter(
-            l => l.book?.id && !l.book.cover && !enrichingBookIds.current.has(l.book.id!)
-        );
+        const booksToEnrich = laureates.filter(l => l.book?.id && !l.book.cover);
+        const concurrency = 3;
 
-        for (const laureate of booksToEnrich) {
-            const bookId = laureate.book!.id!;
-            enrichingBookIds.current.add(bookId);
+        for (let offset = 0; offset < booksToEnrich.length; offset += concurrency) {
+            const batch = booksToEnrich.slice(offset, offset + concurrency);
+            await Promise.all(batch.map(async laureate => {
+                const bookId = laureate.book!.id!;
+                try {
+                    const result = await EnrichmentService.enrichBookCover(bookId);
+                    if (result.status === 'cooldown' || !resolvedPrizeId) return;
+                    const cover = result.data.cover;
+                    if (!cover) return;
 
-            // Fire-and-forget: no await in the loop, all run concurrently
-            httpClient.post<{ cover: string }>(`/books/${bookId}/enrich`, {})
-                .then(enrichedBook => {
-                    if (enrichedBook?.cover && prize) {
-                        // Update query data to patch the cover in the cache
-                        queryClient.setQueryData<LiteraryPrize | undefined>(
-                            ['prize', resolvedPrizeId],
-                            prev => {
-                                if (!prev) return prev;
-                                return {
-                                    ...prev,
-                                    laureates: prev.laureates?.map(l =>
-                                        l.book?.id === bookId
-                                            ? { ...l, book: { ...l.book!, cover: enrichedBook.cover } }
-                                            : l
-                                    ),
-                                };
-                            }
-                        );
-                    }
-                })
-                .catch(e => console.warn(`[PrizeDetail] Enrich failed for book ${bookId}:`, e))
-                .finally(() => enrichingBookIds.current.delete(bookId));
+                    queryClient.setQueryData<LiteraryPrize | undefined>(
+                        ['prize', resolvedPrizeId],
+                        prev => {
+                            if (!prev) return prev;
+                            return {
+                                ...prev,
+                                laureates: prev.laureates?.map(l =>
+                                    l.book?.id === bookId
+                                        ? { ...l, book: { ...l.book!, cover } }
+                                        : l
+                                ),
+                            };
+                        }
+                    );
+                } catch (error) {
+                    console.warn(`[PrizeDetail] Enrich failed for book ${bookId}:`, error);
+                }
+            }));
         }
-    }, [prize, resolvedPrizeId, queryClient]);
+    }, [resolvedPrizeId, queryClient]);
 
     // Handle prizeData sync to get prizeId
     useFocusEffect(
@@ -139,14 +136,22 @@ export default function PrizeDetailScreen({ prizeId, prizeData }: PrizeDetailScr
                     const needsMetadata = !prize.inceptionYear || !prize.founder;
                     const needsLaureates = !prize.laureates || prize.laureates.length === 0;
 
-                    if (resolvedPrizeId && prize.inventaireUri && (needsDescription || needsMetadata || needsLaureates)) {
+                    if (
+                        resolvedPrizeId &&
+                        prize.inventaireUri &&
+                        (needsDescription || needsMetadata || needsLaureates)
+                    ) {
                         console.log('[PrizeDetail] Prize missing full metadata or description in DB, triggering backend sync...');
-                        PrizeService.syncPrize({ prizeUri: prize.inventaireUri })
-                            .then(() => {
+                        EnrichmentService.syncPrizeMetadata(prize.inventaireUri)
+                            .then(result => {
+                                if (
+                                    (result.status !== 'completed' && result.status !== 'deduplicated') ||
+                                    result.data.skipped
+                                ) return;
                                 console.log('[PrizeDetail] Sync completed, invalidating query cache...');
-                                queryClient.invalidateQueries({ queryKey: ['prize', resolvedPrizeId] });
+                                return queryClient.invalidateQueries({ queryKey: ['prize', resolvedPrizeId] });
                             })
-                            .catch(e => console.warn('[PrizeDetail] Background sync for metadata enrichment failed:', e));
+                            .catch(error => console.warn('[PrizeDetail] Background sync for metadata enrichment failed:', error));
                     }
                 } catch (error) {
                     console.error('[PrizeDetail] Failed to enrich prize:', error);
@@ -170,7 +175,8 @@ export default function PrizeDetailScreen({ prizeId, prizeData }: PrizeDetailScr
                 limit: BATCH_SIZE
             });
 
-            if (res && res.laureatesCount > 0) {
+            const laureatesCount = res?.laureatesCount ?? 0;
+            if (res && laureatesCount > 0) {
                 // Invalidate query to force refetch with new laureates
                 await queryClient.invalidateQueries({ queryKey: ['prize', resolvedPrizeId] });
                 
@@ -183,7 +189,7 @@ export default function PrizeDetailScreen({ prizeId, prizeData }: PrizeDetailScr
                 }
                 
                 // If Wikidata has no more items, disable future scrolling requests
-                if (res.hasMore === false || res.laureatesCount < BATCH_SIZE) {
+                if (res.hasMore === false || laureatesCount < BATCH_SIZE) {
                     setHasMore(false);
                 }
             } else {

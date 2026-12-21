@@ -8,6 +8,7 @@
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
 import { handleCors, json, error } from '../_shared/cors.ts';
 import { sql } from '../_shared/db.ts';
+import { claimPrizeSync, releasePrizeSync } from '../_shared/prizeSyncLease.ts';
 import { getInventaireEntities, resolveImageUrl, getBatchInventaireSearchMetadata, getBestNativeCovers, fetchWikipediaSynopsis } from '../_shared/inventaire.api.ts';
 import { getPrizeLaureates, wikidataFetch } from '../_shared/wikidata.ts';
 
@@ -98,6 +99,8 @@ serve(async (req: Request) => {
 
   if (req.method !== 'POST') return error('Method not allowed', 405);
 
+  let prizeLease: { prizeId: number; lockId: string } | null = null;
+  let syncSucceeded = false;
   try {
     const { prizeName, prizeUri, offset = 0, limit = 30 } = await req.json();
     let uri = prizeUri;
@@ -117,6 +120,25 @@ serve(async (req: Request) => {
     if (!uri.startsWith('wd:')) return error('Only Wikidata URIs are supported', 400);
 
     const qid = uri.substring(3);
+    const isMetadataSync = offset === 0;
+
+    if (isMetadataSync) {
+      const [existingPrize] = await sql`
+        SELECT id FROM "LiteraryPrize" WHERE "inventaireUri" = ${uri} LIMIT 1
+      `;
+      if (existingPrize) {
+        const claim = await claimPrizeSync(uri, null, existingPrize.id);
+        if ('skippedReason' in claim) {
+          return json({
+            success: true,
+            prizeId: claim.prizeId,
+            skipped: true,
+            reason: claim.skippedReason,
+          });
+        }
+        prizeLease = claim;
+      }
+    }
 
     // 2. Fetch prize details from Inventaire → upsert in LiteraryPrize
     console.log(`[sync-prizes] Fetching prize details for ${uri}`);
@@ -126,6 +148,19 @@ serve(async (req: Request) => {
 
     const prizeName_ = getLabel(prizeEntity) || 'Unknown Prize';
     const prizeImage = resolveEntityImage(prizeEntity);
+
+    if (isMetadataSync && !prizeLease) {
+      const claim = await claimPrizeSync(uri, prizeName_);
+      if ('skippedReason' in claim) {
+        return json({
+          success: true,
+          prizeId: claim.prizeId,
+          skipped: true,
+          reason: claim.skippedReason,
+        });
+      }
+      prizeLease = claim;
+    }
 
     // 2a. Resolve Wikipedia synopsis if possible
     const sitelinks = prizeEntity?.sitelinks || {};
@@ -282,6 +317,7 @@ serve(async (req: Request) => {
 
     console.log(`[sync-prizes] ✅ SUCCESS: ${synced} laureates, ${authorsCreated} authors, ${booksCreated} books updated in catalogue.`);
 
+    syncSucceeded = true;
     return json({
       success: true,
       prizeId: prize.id,
@@ -293,5 +329,13 @@ serve(async (req: Request) => {
   } catch (e: any) {
     console.error('[sync-prizes] Fatal error:', e);
     return error(e.message, 500);
+  } finally {
+    const lease = prizeLease;
+    if (lease) {
+      await releasePrizeSync(lease.prizeId, lease.lockId, syncSucceeded)
+        .catch((leaseError: unknown) => {
+          console.error(`[sync-prizes] Failed to release sync lease for prize ${lease.prizeId}:`, leaseError);
+        });
+    }
   }
 });
