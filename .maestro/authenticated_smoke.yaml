@@ -1,0 +1,37 @@
+appId: com.quotex.mobile.dev
+---
+- launchApp
+- openLink:
+    link: "quotex-dev://login-password"
+- extendedWaitUntil:
+    visible:
+      id: "login-email-input"
+    timeout: 30000
+- tapOn:
+    id: "login-email-input"
+- inputText: ${E2E_EMAIL}
+- hideKeyboard
+- tapOn:
+    id: "login-password-input"
+- inputText: ${E2E_PASSWORD}
+- hideKeyboard
+- tapOn:
+    id: "login-submit-button"
+- extendedWaitUntil:
+    visible:
+      id: "app-home-screen"
+    timeout: 30000
+- extendedWaitUntil:
+    visible: "Passer"
+    timeout: 10000
+- tapOn: "Passer"
+- assertVisible:
+    id: "settings-button"
+- tapOn:
+    id: "settings-button"
+- extendedWaitUntil:
+    visible:
+      id: "settings-screen"
+    timeout: 15000
+- assertVisible:
+    id: "settings-screen"

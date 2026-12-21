@@ -293,7 +293,11 @@ export default function SettingsScreen() {
   };
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'left', 'right']}>
+    <SafeAreaView
+      style={{ flex: 1, backgroundColor: colors.background }}
+      edges={['top', 'left', 'right']}
+      testID="settings-screen"
+    >
       <View style={{ flex: 1 }}>
         {/* Header */}
         <DetailHeaderBar
