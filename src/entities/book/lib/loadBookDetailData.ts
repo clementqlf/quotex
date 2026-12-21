@@ -10,6 +10,8 @@ import {
 import type { BookImportPayload } from './bookImport';
 import { buildBookImportPayload } from './bookImport';
 
+import { searchServer } from '@/src/features/search/lib/useSearch';
+
 // Debug flag - set to false to disable most logs in production
 const DEBUG_BOOK_DETAIL = false;
 
@@ -53,14 +55,13 @@ type LoadBookDetailDataArgs = {
   getBookByTitle: (title: string) => Promise<Book | undefined>;
   getBookByInventaireUri: (inventaireUri: string) => Promise<Book | undefined>;
   importBook: (bookData: BookImportPayload) => Promise<Book | undefined>;
-  getAuthorByName: (name: string) => Promise<Author | undefined>;
+  getAuthorByName: (name: string, inventaireUri?: string) => Promise<Author | undefined>;
 };
 
 const shouldRefreshFromInventaire = (book: Book | null | undefined): boolean => {
   if (!book) return false;
-  // Don't refresh if book was just imported (we already have server data)
-  if (book.id && book.inventaireUri) return false;
-  return !book.description || book.description.length < 50 || !book.pages || book.pages <= 0;
+  // Refresh if description is missing or short (< 50 chars), or pages/cover are missing
+  return !book.description || book.description.length < 50 || !book.pages || book.pages <= 0 || !book.cover;
 };
 
 const fetchExternalInventaireBook = async (inventaireUri: string, bookData?: string): Promise<Book | null> => {
@@ -92,12 +93,26 @@ const fetchExternalInventaireBook = async (inventaireUri: string, bookData?: str
       ? mainEntity.labels['fr']
       : (mainEntity.labels?.['en'] || parsedBookData?.label || parsedBookData?.title || 'Sans titre');
     
-    const description = (mainEntity.descriptions && typeof mainEntity.descriptions === 'object' && mainEntity.descriptions['fr'])
+    let description = (mainEntity.descriptions && typeof mainEntity.descriptions === 'object' && mainEntity.descriptions['fr'])
       ? mainEntity.descriptions['fr']
       : (mainEntity.descriptions?.['en'] || parsedBookData?.description || null);
-    const image = getInventaireImageUrl(mainEntity.image ?? null) || parsedBookData?.image || parsedBookData?.cover || null;
+    let image = getInventaireImageUrl(mainEntity.image ?? null) || parsedBookData?.image || parsedBookData?.cover || null;
     const yearRaw = claims['wdt:P577']?.[0];
-    const year = yearRaw ? parseInt(String(yearRaw).substring(0, 4)) : (parsedBookData?.year ?? null);
+    let year = yearRaw ? parseInt(String(yearRaw).substring(0, 4)) : (parsedBookData?.year ?? null);
+
+    // If main entity is an edition with a parent work (wdt:P629), attempt to get description from parent work
+    const parentWorkUri = claims['wdt:P629']?.[0];
+    if (!description && parentWorkUri && typeof parentWorkUri === 'string') {
+      try {
+        const parentEntities = await fetchInventaireEntities([parentWorkUri]);
+        const parentWork = resolveInventaireEntity(parentEntities, parentWorkUri);
+        if (parentWork?.descriptions) {
+          description = parentWork.descriptions['fr'] || parentWork.descriptions['en'] || null;
+        }
+      } catch (e) {
+        logWarn('Failed to fetch parent work description:', e);
+      }
+    }
     
     // First try to get pages from the work entity itself
     let pages = null;
@@ -106,17 +121,36 @@ const fetchExternalInventaireBook = async (inventaireUri: string, bookData?: str
       pages = parseInt(String(pagesRaw));
     }
     
-    // If no pages from work, try to get from editions (like backend does)
-    if (!pages || pages === 0) {
-      const editions = await fetchInventaireEditions(inventaireUri);
-      if (editions.length > 0) {
-        // Find edition with pages, preferring French editions
-        const frEdition = editions.find((e: any) => e.languageUri === 'wd:Q150' && e.pages && e.pages > 0);
-        const anyEditionWithPages = editions.find((e: any) => e.pages && e.pages > 0);
-        const bestEdition = frEdition || anyEditionWithPages;
-        if (bestEdition?.pages) {
-          pages = bestEdition.pages;
-          logDebug('Found pages from edition', { pages, editionLanguage: bestEdition.languageUri });
+    // Inspect editions for pages, cover, and description fallback
+    const editions = await fetchInventaireEditions(inventaireUri);
+    if (editions.length > 0) {
+      // Sort editions by publishDate DESC so newest editions (e.g. 2025) are prioritized
+      editions.sort((a: any, b: any) => {
+        const dateA = a.publishDate ? parseInt(String(a.publishDate)) || 0 : 0;
+        const dateB = b.publishDate ? parseInt(String(b.publishDate)) || 0 : 0;
+        return dateB - dateA;
+      });
+
+      const frEdition = editions.find((e: any) => e.languageUri === 'wd:Q150' && (e.cover || e.pages || (e as any).description));
+      const anyEdition = editions.find((e: any) => e.cover || e.pages || (e as any).description) || editions[0];
+      const bestEdition = frEdition || anyEdition;
+      
+      if ((!pages || pages === 0) && bestEdition?.pages) {
+        pages = bestEdition.pages;
+        logDebug('Found pages from edition', { pages, editionLanguage: bestEdition.languageUri });
+      }
+      if (bestEdition?.cover) {
+        image = bestEdition.cover;
+      }
+      if (!description && (bestEdition as any)?.description) {
+        description = (bestEdition as any).description;
+      }
+      if (!year) {
+        const years = editions
+          .map((e: any) => e.publishDate ? parseInt(String(e.publishDate).substring(0, 4)) || 0 : 0)
+          .filter((y: number) => y > 1000);
+        if (years.length > 0) {
+          year = Math.min(...years);
         }
       }
     }
@@ -233,14 +267,32 @@ export const loadBookDetailData = async ({
     cover: bookCover,
     bookData,
     book,
+    inventaireUri,
   });
+
+  let hasRealInventaireUri = !!(importPayload?.inventaireUri && !importPayload.inventaireUri.startsWith('googlebooks:'));
 
   if (!importPayload?.inventaireUri) {
     logDebug('No import payload available');
   }
 
+  // If we don't have the book in local database, and it's a Google Books result, import it directly!
+  if (!book && importPayload?.googleId) {
+    logDebug('Importing Google Books entry directly', { title: importPayload.title, googleId: importPayload.googleId });
+    try {
+      const importedBook = await importBook(importPayload);
+      if (importedBook?.id) {
+        book = importedBook;
+        resolutionSource = 'importedRefresh';
+        logDebug('Imported Google Books entry successfully', { id: book.id, title: book.title });
+      }
+    } catch (importErr) {
+      logWarn('Failed to import Google Books entry:', importErr);
+    }
+  }
+
   // If we have an existing book with inventaireUri, try to get fresh data from server
-  if (book && importPayload?.inventaireUri && shouldRefreshFromInventaire(book)) {
+  if (book && hasRealInventaireUri && importPayload?.inventaireUri && shouldRefreshFromInventaire(book)) {
     logDebug('Refreshing existing book by inventaireUri', { bookId: book.id, inventaireUri: importPayload.inventaireUri });
     const refreshedBook = await getBookByInventaireUri(importPayload.inventaireUri);
     if (refreshedBook) {
@@ -251,7 +303,7 @@ export const loadBookDetailData = async ({
   }
 
   // Try direct lookup by inventaireUri
-  if ((!book || shouldRefreshFromInventaire(book)) && importPayload?.inventaireUri) {
+  if ((!book || shouldRefreshFromInventaire(book)) && hasRealInventaireUri && importPayload?.inventaireUri) {
     logDebug('Looking up by inventaireUri', { inventaireUri: importPayload.inventaireUri });
     book = await getBookByInventaireUri(importPayload.inventaireUri);
     if (book) {
@@ -260,8 +312,29 @@ export const loadBookDetailData = async ({
     }
   }
 
+  // If book needs enrichment or is not found, but we lack an inventaireUri, attempt to discover inventaireUri via searchServer
+  if ((!book || shouldRefreshFromInventaire(book)) && !hasRealInventaireUri && (bookTitle || book?.title)) {
+    const queryTitle = bookTitle || book!.title;
+    try {
+      logDebug('Attempting to resolve missing inventaireUri by searching title', { queryTitle });
+      const searchRes = await searchServer(queryTitle);
+      const matchedWork = searchRes.inventaireWorks?.[0] || searchRes.books?.find(b => b.inventaireUri);
+      const resolvedUri = (matchedWork as any)?.uri || (matchedWork as any)?.inventaireUri;
+      if (resolvedUri && typeof resolvedUri === 'string' && !resolvedUri.startsWith('googlebooks:')) {
+        logDebug('Resolved inventaireUri via title search', { resolvedUri });
+        inventaireUri = resolvedUri;
+        if (importPayload) {
+          importPayload.inventaireUri = resolvedUri;
+        }
+        hasRealInventaireUri = true;
+      }
+    } catch (err) {
+      logWarn('Failed to resolve inventaireUri via title search:', err);
+    }
+  }
+
   // If still no book or book needs enrichment, fetch from Inventaire
-  if ((!book || shouldRefreshFromInventaire(book)) && importPayload?.inventaireUri) {
+  if ((!book || shouldRefreshFromInventaire(book)) && hasRealInventaireUri && importPayload?.inventaireUri) {
     logDebug('Fetching from external Inventaire', { inventaireUri: importPayload.inventaireUri });
     const externalBook = await fetchExternalInventaireBook(importPayload.inventaireUri, bookData);
     
@@ -273,7 +346,7 @@ export const loadBookDetailData = async ({
         bookData,
         book: externalBook,
       });
-
+      
       if (importData) {
         logDebug('Importing book', {
           title: importData.title,
@@ -314,12 +387,12 @@ export const loadBookDetailData = async ({
             });
             
             // Final fallback: if pages still 0 after all retries, fetch from Inventaire directly
-            if ((!refreshedBook.pages || refreshedBook.pages === 0) && importPayload?.inventaireUri) {
+            if ((!refreshedBook.pages || refreshedBook.pages === 0) && hasRealInventaireUri) {
               logDebug('Pages still 0 after retries, fetching from Inventaire as final fallback', {
                 id: refreshedBook.id,
                 inventaireUri: importPayload.inventaireUri,
               });
-              const finalExternalBook = await fetchExternalInventaireBook(importPayload.inventaireUri);
+              const finalExternalBook = await fetchExternalInventaireBook(importPayload.inventaireUri!);
               if (finalExternalBook?.pages && finalExternalBook.pages > 0) {
                 logDebug('Final fallback: using Inventaire pages', {
                   id: refreshedBook.id,
@@ -341,9 +414,16 @@ export const loadBookDetailData = async ({
             }
             resolutionSource = 'importedRefresh';
           } else {
-            // Fallback to imported book if refresh fails
-            book = importedBook;
-            logDebug('Using imported book as fallback', { id: importedBook.id, pages: importedBook.pages });
+            // Fallback to imported book if refresh fails, but check if it was merged in the background first
+            logDebug('Imported book refresh returned undefined (likely merged/deleted in background), resolving by title', { title: importedBook.title });
+            const resolvedMerged = await getBookByTitle(importedBook.title);
+            if (resolvedMerged) {
+              book = resolvedMerged;
+              logDebug('Resolved merged book by title', { id: book.id });
+            } else {
+              book = importedBook;
+              logDebug('Using imported book as fallback', { id: importedBook.id, pages: importedBook.pages });
+            }
           }
         } else {
           logDebug('Import failed, using external book object');

@@ -1,9 +1,10 @@
 import { useAuthor } from '@/src/entities/author/providers/AuthorProvider';
 import { loadBookDetailData } from '@/src/entities/book/lib/loadBookDetailData';
 import { Author, Book } from '@/src/shared/api/types';
+import { useBookRealtime, useAuthorRealtime } from '@/src/shared/lib/hooks/useRealtimeEntity';
 import { useQuery } from '@tanstack/react-query';
 import { useLocalSearchParams } from 'expo-router';
-import { Dispatch, SetStateAction, useState } from 'react';
+import { Dispatch, SetStateAction, useState, useEffect, useMemo } from 'react';
 
 export interface BookDataResult {
   bookInfo: Book | null;
@@ -45,6 +46,7 @@ export const useBookData = (): BookDataResult => {
   const [bookInfo, setBookInfo] = useState<Book | null>(null);
   const [authorInfo, setAuthorInfo] = useState<Author | null>(null);
   const [isImporting, setIsImporting] = useState(false);
+  const [isNavigationReady, setIsNavigationReady] = useState(false);
 
   // Load book and author data using TanStack Query
   const { data: bookData, isLoading: isLoadingQuery, refetch } = useQuery({
@@ -77,14 +79,72 @@ export const useBookData = (): BookDataResult => {
     setAuthorInfo(bookData?.author || null);
   }
 
-  const isLoadingMetadata = isLoadingQuery || isImporting;
+  // Set isNavigationReady to true on next tick to allow params to be resolved
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setIsNavigationReady(true);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, []);
+
+  const isLoadingMetadata = !isNavigationReady || isLoadingQuery || isImporting;
 
   const resolvedBookInfo = bookInfo || bookData?.book || null;
   const resolvedAuthorInfo = authorInfo || bookData?.author || null;
 
+  // Subscribe to realtime entity changes to catch asynchronous server enrichment updates
+  const realtimeBook = useBookRealtime(resolvedBookInfo?.id, resolvedBookInfo);
+  const realtimeAuthor = useAuthorRealtime(resolvedAuthorInfo?.id, resolvedAuthorInfo);
+
+  // Invalidate query when enrichment completes to sync TanStack query cache
+  useEffect(() => {
+    if (realtimeBook && !realtimeBook.isEnriching && resolvedBookInfo?.isEnriching) {
+      console.log('[Realtime] Book enrichment complete, refetching query data...');
+      refetch();
+    }
+  }, [realtimeBook, resolvedBookInfo?.isEnriching, refetch]);
+
+  useEffect(() => {
+    if (realtimeAuthor && !realtimeAuthor.isEnriching && resolvedAuthorInfo?.isEnriching) {
+      console.log('[Realtime] Author enrichment complete, refetching query data...');
+      refetch();
+    }
+  }, [realtimeAuthor, resolvedAuthorInfo?.isEnriching, refetch]);
+
+  // Merge realtime updates with resolved database data to preserve relations (like author)
+  // that are missing from raw table payloads in realtime.
+  const mergedBookInfo = useMemo(() => {
+    const baseBook = resolvedBookInfo;
+    if (!baseBook) return null;
+    if (!realtimeBook) return baseBook;
+    
+    // Only keep previous author object if the authorId didn't change
+    const author = ((realtimeBook as any).authorId === (baseBook as any).authorId)
+      ? baseBook.author
+      : realtimeBook.author || baseBook.author;
+
+    return {
+      ...baseBook,
+      ...realtimeBook,
+      author,
+      similarBooks: baseBook.similarBooks || realtimeBook.similarBooks || [],
+    } as Book;
+  }, [resolvedBookInfo, realtimeBook]);
+
+  const mergedAuthorInfo = useMemo(() => {
+    const baseAuthor = resolvedAuthorInfo;
+    if (!baseAuthor) return null;
+    if (!realtimeAuthor) return baseAuthor;
+    return {
+      ...baseAuthor,
+      ...realtimeAuthor,
+      similarAuthors: baseAuthor.similarAuthors || realtimeAuthor.similarAuthors || [],
+    } as Author;
+  }, [resolvedAuthorInfo, realtimeAuthor]);
+
   return {
-    bookInfo: resolvedBookInfo,
-    authorInfo: resolvedAuthorInfo,
+    bookInfo: mergedBookInfo,
+    authorInfo: mergedAuthorInfo,
     isLoadingMetadata,
     isImporting,
     bookId,

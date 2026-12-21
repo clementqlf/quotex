@@ -17,6 +17,38 @@ import { waitUntil } from '../_shared/waitUntil.ts';
 
 // ─── DB query helpers ─────────────────────────────────────────────────────────
 
+async function updateQuoteThemes(quoteId: number, themes: string[]) {
+  const cleanThemes = Array.from(new Set(themes.map(t => t.trim()).filter(Boolean)));
+  
+  // 1. Delete existing relations
+  await sql`DELETE FROM "QuoteTheme" WHERE "quoteId" = ${quoteId}`;
+  
+  if (cleanThemes.length === 0) return;
+  
+  // 2. Ensure all themes exist in Theme table
+  for (const t of cleanThemes) {
+    await sql`
+      INSERT INTO "Theme" ("name") 
+      VALUES (${t}) 
+      ON CONFLICT ("name") DO NOTHING
+    `;
+  }
+  
+  // 3. Fetch IDs of the themes
+  const themeRows = await sql`
+    SELECT id FROM "Theme" WHERE "name" = ANY(${cleanThemes})
+  `;
+  
+  // 4. Link themes to the quote
+  for (const row of themeRows) {
+    await sql`
+      INSERT INTO "QuoteTheme" ("quoteId", "themeId") 
+      VALUES (${quoteId}, ${row.id})
+      ON CONFLICT DO NOTHING
+    `;
+  }
+}
+
 async function fetchQuotes(userId: string | null, quoteId?: number) {
   const where = quoteId ? sql`AND q."id" = ${quoteId}` : sql``;
 
@@ -42,7 +74,13 @@ async function fetchQuotes(userId: string | null, quoteId?: number) {
         FROM "UserQuote" s 
         WHERE s."quoteId" = q.id AND s."userId" = ${userId}::uuid
         LIMIT 1
-      ), NULL) as "savedAt"
+      ), NULL) as "savedAt",
+      COALESCE((
+        SELECT json_agg(t.name)
+        FROM "QuoteTheme" qt
+        JOIN "Theme" t ON t.id = qt."themeId"
+        WHERE qt."quoteId" = q.id
+      ), '[]'::json) as "themes"
     FROM "Quote" q
     LEFT JOIN "Profile" u ON u.id = q."userId"
     LEFT JOIN "Author" a ON a."id" = q."authorId"
@@ -148,6 +186,7 @@ async function performQuoteAnalysis(quoteId: number) {
       console.error(`[Quotes] Groq analysis failed for quote ID ${quoteId}:`, groqError);
       // Use fallback analysis
       result = {
+        isValid: true,
         interpretation: "Analyse indisponible.",
         theme: "Savoir & Vérité",
         recommendedBooks: []
@@ -163,10 +202,41 @@ async function performQuoteAnalysis(quoteId: number) {
       }
     }
 
-    const recommendedBooks = result.recommendedBooks || [];
-    console.log(`[Quotes Analysis] AI recommended books raw output:`, JSON.stringify(recommendedBooks, null, 2));
-    const resolvedRecBooks = [];
+    // Enregistrer le statut de validité dans blockData
+    blockDataObj.isValid = result.isValid;
+
+    let recommendedBooks = result.isValid ? (result.recommendedBooks || []) : [];
     const enrichmentTasks: Array<{ type: 'book' | 'author'; id: number; skipDiscovery?: boolean }> = [];
+    const authorNameToIdMap: Record<string, number> = {};
+    const resolvedRecBooks = [];
+
+    // Parse inline citations and merge them into the processing lists if valid
+    if (result.isValid && result.interpretation) {
+      // 1. Extract cited books: [[Livre:Titre|Auteur:Auteur]]
+      const bookRegex = /\[\[Livre:([^|\]]+)\|Auteur:([^\]]+)\]\]/gi;
+      let match;
+      const extractedBooks: Array<{ title: string; author: string }> = [];
+      while ((match = bookRegex.exec(result.interpretation)) !== null) {
+        extractedBooks.push({ title: match[1].trim(), author: match[2].trim() });
+      }
+
+      // Merge extracted books into recommendedBooks (avoiding duplicates)
+      for (const extBook of extractedBooks) {
+        const normTitle = normalizeTitle(extBook.title);
+        const exists = recommendedBooks.some((b: any) => b.title && normalizeTitle(b.title) === normTitle);
+        if (!exists) {
+          // Prepend cited books so they are processed and enriched
+          recommendedBooks.unshift(extBook);
+        }
+      }
+
+      // Limit recommendedBooks to a maximum of 7 to avoid UI layout overflow
+      if (recommendedBooks.length > 7) {
+        recommendedBooks = recommendedBooks.slice(0, 7);
+      }
+    }
+
+    console.log(`[Quotes Analysis] AI validation status: ${result.isValid}. Processed books count: ${recommendedBooks.length}`);
 
     for (const recBook of recommendedBooks) {
       if (!recBook.title) {
@@ -196,6 +266,9 @@ async function performQuoteAnalysis(quoteId: number) {
           }
         }
         const authorIdVal = authorRecord ? authorRecord.id : null;
+        if (authorRecord) {
+          authorNameToIdMap[recAuthor.toLowerCase()] = authorRecord.id;
+        }
 
         // Step 2: Try to find a local book match using normalized title comparison
         let bookRecord = null;
@@ -236,10 +309,13 @@ async function performQuoteAnalysis(quoteId: number) {
             // It's a new book, but verified via Inventaire!
             const bookRows = await sql`
               INSERT INTO "Book" (title, "authorId", "inventaireUri", "isEnriching")
-              VALUES (${recTitle}, ${authorIdVal}, ${uri}, true) RETURNING *
+              VALUES (${recTitle}, ${authorIdVal}, ${uri}, true)
+              ON CONFLICT ("inventaireUri") DO UPDATE
+              SET "inventaireUri" = EXCLUDED."inventaireUri"
+              RETURNING *
             `;
             bookRecord = bookRows[0];
-            console.log(`[Quotes] Created new verified book record for "${recTitle}" (URI: ${uri}) (ID: ${bookRecord.id})`);
+            console.log(`[Quotes] Resolved verified book record for "${recTitle}" (URI: ${uri}) (ID: ${bookRecord.id})`);
           }
         }
 
@@ -263,10 +339,70 @@ async function performQuoteAnalysis(quoteId: number) {
 
     blockDataObj.recommendedBooks = resolvedRecBooks;
 
+    // Process standalone cited authors (that were not already resolved in the recommendedBooks loop)
+    if (result.isValid && result.interpretation) {
+      const authorRegex = /\[\[Auteur:([^|\]]+)\]\]/gi;
+      let match;
+      while ((match = authorRegex.exec(result.interpretation)) !== null) {
+        const citedAuthor = match[1].trim();
+        const key = citedAuthor.toLowerCase();
+        // If this author was not resolved during the recommendedBooks loop, resolve/create them now
+        if (!authorNameToIdMap[key]) {
+          try {
+            console.log(`[Quotes Analysis] Processing standalone cited author: "${citedAuthor}"`);
+            let authorRecord = await sql`SELECT * FROM "Author" WHERE name = ${citedAuthor} LIMIT 1`;
+            if (!authorRecord.length) {
+              const created = await sql`
+                INSERT INTO "Author" (name, "isEnriching") VALUES (${citedAuthor}, true) RETURNING *
+              `;
+              authorRecord = created;
+            }
+            authorNameToIdMap[key] = authorRecord[0].id;
+            if (authorRecord[0] && (!authorRecord[0].description || !authorRecord[0].inventaireUri)) {
+              enrichmentTasks.push({ type: 'author', id: authorRecord[0].id, skipDiscovery: true });
+            }
+          } catch (authorErr) {
+            console.error(`[Quotes] Failed to process standalone cited author "${citedAuthor}":`, authorErr);
+          }
+        }
+      }
+    }
+
+    // Inject database IDs into prompt citation markup
+    let finalInterpretation = result.interpretation || "";
+    if (result.isValid && finalInterpretation) {
+      // 1. Match and rewrite books: [[Livre:Titre du Livre|Auteur:Nom]] -> [[Livre:Titre du Livre|Id:bookId]]
+      finalInterpretation = finalInterpretation.replace(/\[\[Livre:([^|\]]+)\|Auteur:([^\]]+)\]\]/gi, (_fullMatch, bookTitle, _authorName) => {
+        const trimmedTitle = bookTitle.trim();
+        const normTitle = normalizeTitle(trimmedTitle);
+        const foundBook = resolvedRecBooks.find(b => normalizeTitle(b.title) === normTitle);
+        if (foundBook) {
+          return `[[Livre:${foundBook.title}|Id:${foundBook.id}]]`;
+        }
+        return trimmedTitle; // strip brackets if not found
+      });
+
+      // 2. Match and rewrite authors: [[Auteur:Nom de l'Auteur]] -> [[Auteur:Nom de l'Auteur|Id:authorId]]
+      finalInterpretation = finalInterpretation.replace(/\[\[Auteur:([^\]|]+)\]\]/gi, (_fullMatch, authorName) => {
+        const trimmedName = authorName.trim();
+        const key = trimmedName.toLowerCase();
+        const authorId = authorNameToIdMap[key];
+        if (authorId) {
+          return `[[Auteur:${trimmedName}|Id:${authorId}]]`;
+        }
+        // Fallback: fuzzy match on name keys
+        const fuzzyKey = Object.keys(authorNameToIdMap).find(k => k.includes(key) || key.includes(k));
+        if (fuzzyKey) {
+          return `[[Auteur:${trimmedName}|Id:${authorNameToIdMap[fuzzyKey]}]]`;
+        }
+        return trimmedName; // strip brackets if not found
+      });
+    }
+
     await sql`
       UPDATE "Quote"
       SET 
-        "aiInterpretation" = ${result.interpretation},
+        "aiInterpretation" = ${finalInterpretation},
         "theme" = COALESCE("theme", ${result.theme}),
         "blockData" = ${JSON.stringify(blockDataObj)}
       WHERE id = ${quoteId}
@@ -336,11 +472,31 @@ serve(async (req: Request) => {
       const authUser = await requireAuth(req);
       if (authUser instanceof Response) return authUser;
 
-      const { text, author, book, theme, blockData, isPublic } = await req.json();
+      const { text, author, book, theme, themes, blockData, isPublic, idempotencyKey } = await req.json();
       if (!text) return error('Missing required field: text', 400);
 
-      const hasAuthor = author && typeof author === 'string' && author.trim() !== '' && author.trim() !== 'Auteur inconnu';
-      const hasBook = book && typeof book === 'string' && book.trim() !== '' && book.trim() !== 'Livre inconnu';
+      // --- Idempotency check ---
+      // If the client sends a stable key (from OperationQueue op.id), check if this quote
+      // was already created on a previous attempt. Return existing rather than inserting again.
+      if (idempotencyKey) {
+        const existing = await sql`
+          SELECT id FROM "Quote" WHERE "idempotencyKey" = ${idempotencyKey} LIMIT 1
+        `;
+        if (existing.length > 0) {
+          console.log(`[Quotes] Idempotency hit for key ${idempotencyKey}: returning existing quote ${existing[0].id}`);
+          const existingRows = await fetchQuotes(authUser.id, existing[0].id);
+          return json(formatQuote(existingRows[0], authUser.id));
+        }
+      }
+
+      const isInvalidValue = (val?: string | null) => {
+        if (!val || typeof val !== 'string') return true;
+        const low = val.trim().toLowerCase();
+        return low === '' || low === 'null' || low === 'auteur inconnu' || low === 'livre inconnu' || low.startsWith('unknown');
+      };
+
+      const hasAuthor = !isInvalidValue(author);
+      const hasBook = !isInvalidValue(book);
 
       // Find or create author
       let authorRecord = null;
@@ -452,7 +608,10 @@ serve(async (req: Request) => {
                 console.log(`[Quotes] Creating new book with Inventaire URI: ${uri}`);
                 bookRows = await sql`
                   INSERT INTO "Book" (title, "authorId", "inventaireUri", "isEnriching")
-                  VALUES (${bookTitle}, ${authorIdVal}, ${uri}, true) RETURNING *
+                  VALUES (${bookTitle}, ${authorIdVal}, ${uri}, true)
+                  ON CONFLICT ("inventaireUri") DO UPDATE
+                  SET "inventaireUri" = EXCLUDED."inventaireUri"
+                  RETURNING *
                 `;
                 // Trigger enrichment in background - modal closes immediately
                 waitUntil(enrichBookWithInventaire(bookRows[0].id));
@@ -516,12 +675,30 @@ serve(async (req: Request) => {
       const authorIdToInsert = authorRecord ? authorRecord.id : null;
       const bookIdToInsert = bookRecord ? bookRecord.id : null;
 
+      // Extract themes, fallback to [theme] or additionalThemes
+      let finalThemes: string[] = [];
+      if (Array.isArray(themes)) {
+        finalThemes = themes;
+      } else if (theme) {
+        finalThemes = [theme];
+      }
+      if (blockData?.additionalThemes && Array.isArray(blockData.additionalThemes)) {
+        finalThemes = [...finalThemes, ...blockData.additionalThemes];
+      }
+      finalThemes = Array.from(new Set(finalThemes.map(t => t.trim()).filter(Boolean)));
+      
+      const themeToInsert = finalThemes[0] || null;
+
       const quoteRows = await sql`
-        INSERT INTO "Quote" ("text", "date", "authorId", "bookId", "userId", "theme", "likesCount", "blockData", "isPublic")
-        VALUES (${text}, now(), ${authorIdToInsert}, ${bookIdToInsert}, ${authUser.id}, ${theme ?? null}, 0, ${blockData ? JSON.stringify(blockData) : null}, ${isPublic !== false})
+        INSERT INTO "Quote" ("text", "date", "authorId", "bookId", "userId", "theme", "likesCount", "blockData", "isPublic", "idempotencyKey")
+        VALUES (${text}, now(), ${authorIdToInsert}, ${bookIdToInsert}, ${authUser.id}, ${themeToInsert}, 0, ${blockData ? JSON.stringify(blockData) : null}, ${isPublic !== false}, ${idempotencyKey || null})
         RETURNING *
       `;
       const newQuoteId = quoteRows[0].id;
+
+      if (finalThemes.length > 0) {
+        await updateQuoteThemes(newQuoteId, finalThemes);
+      }
 
       // Background AI analysis
       // @ts-ignore deno
@@ -645,12 +822,24 @@ serve(async (req: Request) => {
       }
     }
 
+    // GET /quotes/:id/likes or /quotes/:id/likers
+    if (req.method === 'GET' && idParam && (subAction === 'likes' || subAction === 'likers')) {
+      const likers = await sql`
+        SELECT p.id, p.name, p.username, p.image
+        FROM "Like" l
+        JOIN "Profile" p ON p.id = l."userId"
+        WHERE l."quoteId" = ${idParam}
+        ORDER BY l."createdAt" DESC
+      `;
+      return json(likers);
+    }
+
     // PATCH /quotes/:id
     if (req.method === 'PATCH' && idParam && !subAction) {
       const authUser = await requireAuth(req);
       if (authUser instanceof Response) return authUser;
 
-      const { text, author, book, theme, blockData, isPublic } = await req.json();
+      const { text, author, book, theme, themes, blockData, isPublic } = await req.json();
       const existingRows = await sql`
         SELECT q.*, row_to_json(a) as author, row_to_json(b) as book,
                (SELECT row_to_json(u_row) FROM (SELECT u.id, u.username, u.name, u.image FROM "Profile" u WHERE u.id = q."userId") u_row) as "user"
@@ -763,7 +952,13 @@ serve(async (req: Request) => {
                   if (existingWithUri.length > 0) {
                     bRows = existingWithUri;
                   } else {
-                    bRows = await sql`INSERT INTO "Book" (title, "authorId", "inventaireUri", "isEnriching") VALUES (${newBookTitle}, ${authorIdVal}, ${uri}, true) RETURNING id`;
+                    bRows = await sql`
+                      INSERT INTO "Book" (title, "authorId", "inventaireUri", "isEnriching")
+                      VALUES (${newBookTitle}, ${authorIdVal}, ${uri}, true)
+                      ON CONFLICT ("inventaireUri") DO UPDATE
+                      SET "inventaireUri" = EXCLUDED."inventaireUri"
+                      RETURNING id
+                    `;
                   }
                 }
               }
@@ -810,7 +1005,13 @@ serve(async (req: Request) => {
                   if (existingWithUri.length > 0) {
                     bRows = existingWithUri;
                   } else {
-                    bRows = await sql`INSERT INTO "Book" (title, "authorId", "inventaireUri", "isEnriching") VALUES (${currentBookTitle}, ${authorId}, ${uri}, true) RETURNING id`;
+                    bRows = await sql`
+                      INSERT INTO "Book" (title, "authorId", "inventaireUri", "isEnriching")
+                      VALUES (${currentBookTitle}, ${authorId}, ${uri}, true)
+                      ON CONFLICT ("inventaireUri") DO UPDATE
+                      SET "inventaireUri" = EXCLUDED."inventaireUri"
+                      RETURNING id
+                    `;
                   }
                 }
               }
@@ -863,9 +1064,36 @@ serve(async (req: Request) => {
 
       // 3. Update the Quote
 
+      let finalThemes: string[] | undefined = undefined;
+      let themeToUpdate: string | null | undefined = undefined;
+      
+      if (themes !== undefined || theme !== undefined || (blockData !== undefined && blockData?.additionalThemes !== undefined)) {
+        if (Array.isArray(themes)) {
+          finalThemes = themes;
+        } else {
+          const currentTheme = theme !== undefined ? theme : existing.theme;
+          let currentBlockData = blockData !== undefined ? blockData : existing.blockData;
+          if (typeof currentBlockData === 'string') {
+            try {
+              currentBlockData = JSON.parse(currentBlockData);
+            } catch (e) {
+              currentBlockData = {};
+            }
+          }
+          const currentAdditional = currentBlockData?.additionalThemes || [];
+          
+          finalThemes = [];
+          if (currentTheme) finalThemes.push(currentTheme);
+          if (Array.isArray(currentAdditional)) finalThemes.push(...currentAdditional);
+        }
+        
+        finalThemes = Array.from(new Set(finalThemes.map(t => t.trim()).filter(Boolean)));
+        themeToUpdate = finalThemes[0] || null;
+      }
+
       console.log('[DEBUG PATCH]', {
         text: text !== undefined ? text : existing.text,
-        theme: theme !== undefined ? theme : existing.theme,
+        theme: themeToUpdate !== undefined ? themeToUpdate : existing.theme,
         authorId,
         bookId,
         blockData: blockData !== undefined ? blockData : existing.blockData,
@@ -881,13 +1109,17 @@ serve(async (req: Request) => {
       await sql`
         UPDATE "Quote" SET
           "text" = ${text !== undefined ? text : (existing.text ?? null)},
-          "theme" = ${theme !== undefined ? theme : (existing.theme ?? null)},
+          "theme" = ${themeToUpdate !== undefined ? themeToUpdate : (existing.theme ?? null)},
           "authorId" = ${authorId ?? null},
           "bookId" = ${bookId ?? null},
           "blockData" = ${blockData !== undefined ? (blockData ? JSON.stringify(blockData) : null) : (existing.blockData ?? null)},
           "isPublic" = ${isPublic !== undefined ? isPublic : (existing.isPublic ?? true)}
         WHERE "id" = ${idParam}
       `;
+
+      if (finalThemes !== undefined) {
+        await updateQuoteThemes(idParam, finalThemes);
+      }
 
       const updatedRows = await fetchQuotes(authUser.id, idParam);
       return json(formatQuote(updatedRows[0], authUser.id));

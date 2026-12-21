@@ -4,6 +4,7 @@ import { supabase } from '@/src/shared/api/supabase';
 import { User } from '@/src/shared/api/types';
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
+import * as AppleAuthentication from 'expo-apple-authentication';
 import { Session } from '@supabase/supabase-js';
 import { GoogleSignin } from '@react-native-google-signin/google-signin';
 
@@ -150,7 +151,7 @@ class AuthService {
         await this.logout();
     }
 
-    async updateUser(data: { username?: string; name?: string; bio?: string; website?: string; image?: string; expoPushToken?: string | null; notifyOnFollow?: boolean | null; notifyOnLike?: boolean | null }): Promise<User> {
+    async updateUser(data: { username?: string; name?: string; bio?: string; website?: string; image?: string; expoPushToken?: string | null; notifyOnFollow?: boolean | null; notifyOnLike?: boolean | null; notifyOnComment?: boolean | null; notifyOnNewQuote?: boolean | null; notifyOnNewBook?: boolean | null }): Promise<User> {
         const session = (await supabase.auth.getSession()).data.session;
         if (!session) throw new Error('Not authenticated');
 
@@ -202,6 +203,46 @@ class AuthService {
             }
         } catch (error: any) {
             console.error('Google Native Sign In Error:', error);
+            throw error;
+        }
+    }
+
+    /**
+     * Native Apple Sign In
+     */
+    async signInWithAppleNative(): Promise<void> {
+        try {
+            const credential = await AppleAuthentication.signInAsync({
+                requestedScopes: [
+                    AppleAuthentication.AppleAuthenticationScope.FULL_NAME,
+                    AppleAuthentication.AppleAuthenticationScope.EMAIL,
+                ],
+            });
+
+            if (credential.identityToken) {
+                const { error } = await supabase.auth.signInWithIdToken({
+                    provider: 'apple',
+                    token: credential.identityToken,
+                });
+
+                if (error) throw error;
+
+                // After successful auth, fetch and cache the profile
+                const { data: { user } } = await supabase.auth.getUser();
+                if (user) {
+                    const profile = await this.fetchProfile(user.id);
+                    await this.saveAuthData({
+                        user: profile,
+                        token: (await supabase.auth.getSession()).data.session?.access_token || null,
+                    });
+                }
+            } else {
+                throw new Error('No Identity Token found');
+            }
+        } catch (error: any) {
+            if (error.code !== 'ERR_REQUEST_CANCELED') {
+                console.error('Apple Native Sign In Error:', error);
+            }
             throw error;
         }
     }

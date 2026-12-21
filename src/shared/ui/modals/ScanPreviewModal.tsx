@@ -1,6 +1,7 @@
 import { useTheme } from '@/src/app/providers/ThemeContext';
+import { useAuthor } from '@/src/entities/author/providers/AuthorProvider';
+import { resolveAndImportBook } from '@/src/entities/book/lib/BookResolutionService';
 import { useQuote } from '@/src/entities/quote/providers/QuoteProvider';
-import { httpClient } from '@/src/shared/api/HttpClient';
 import { bookDescriptions, localQuotesDB } from '@/src/shared/api/staticData';
 import { getAuthorName, getBookTitle } from '@/src/shared/lib/dataHelpers';
 import { ThemeColors } from '@/src/shared/theme';
@@ -10,6 +11,7 @@ import { searchServer } from '@/src/features/search/lib/useSearch';
 import { isOffline } from '@/src/shared/lib/offline/networkUtils';
 import {
   ActivityIndicator,
+  Alert,
   Keyboard,
   KeyboardAvoidingView,
   Modal,
@@ -52,6 +54,7 @@ export default function ScanPreviewModal({
     confirmButtonText = 'Confirmer',
 }: ScanPreviewModalProps) {
     const { quotes } = useQuote();
+    const { getBookById, getBookByTitle, getBookByInventaireUri, importBook, getAuthorByName } = useAuthor();
     const { colors } = useTheme();
     const styles = createStyles(colors);
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -203,6 +206,28 @@ export default function ScanPreviewModal({
         return '';
     };
 
+    const saveQuote = async (book: string, author: string) => {
+        const finalText = editedQuote.trim() || scannedText;
+        console.log('[ScanPreviewModal] saveQuote called, finalText:', finalText);
+
+        if (!finalText) {
+            console.log('[ScanPreviewModal] No text to save, returning');
+            return;
+        }
+
+        setIsSubmitting(true);
+        try {
+            console.log('[ScanPreviewModal] Calling onConfirm...');
+            await onConfirm(finalText, book, author);
+            console.log('[ScanPreviewModal] onConfirm completed successfully');
+        } catch (error) {
+            console.error("[ScanPreviewModal] Error confirming quote:", error);
+        } finally {
+            console.log('[ScanPreviewModal] Setting isSubmitting to false');
+            setIsSubmitting(false);
+        }
+    };
+
     const handleConfirm = async () => {
         console.log('[ScanPreviewModal] handleConfirm called');
         console.log('[ScanPreviewModal] isSubmitting:', isSubmitting);
@@ -214,31 +239,43 @@ export default function ScanPreviewModal({
             return;
         }
 
-        const finalText = editedQuote.trim() || scannedText;
-        console.log('[ScanPreviewModal] finalText:', finalText);
-        
-        if (!finalText) {
-            console.log('[ScanPreviewModal] No text to save, returning');
-            return;
-        }
-        
         const finalBook = editedBook.trim() || resolveBookTitle();
         const finalAuthor = editedAuthor.trim() || resolveAuthorName();
         console.log('[ScanPreviewModal] finalBook:', finalBook);
         console.log('[ScanPreviewModal] finalAuthor:', finalAuthor);
 
-        setIsSubmitting(true);
-        try {
-            console.log('[ScanPreviewModal] Calling onConfirm...');
-            await onConfirm(finalText, finalBook, finalAuthor);
-            console.log('[ScanPreviewModal] onConfirm completed successfully');
-        } catch (error) {
-            console.error("[ScanPreviewModal] Error confirming quote:", error);
-            setIsSubmitting(false);
-        } finally {
-            console.log('[ScanPreviewModal] Setting isSubmitting to false');
-            setIsSubmitting(false);
+        const isBookEmpty = !finalBook || finalBook === 'Livre inconnu' || finalBook.toLowerCase().startsWith('unknown');
+        const isAuthorEmpty = !finalAuthor || finalAuthor === 'Auteur inconnu' || finalAuthor.toLowerCase().startsWith('unknown');
+
+        if (isBookEmpty || isAuthorEmpty) {
+            Alert.alert(
+                "Informations manquantes",
+                "Associer un auteur et un livre permet d'organiser et de retrouver vos citations facilement. Souhaitez-vous les ajouter maintenant ?",
+                [
+                    {
+                        text: "Enregistrer quand même",
+                        onPress: () => saveQuote(finalBook, finalAuthor),
+                        style: "destructive"
+                    },
+                    {
+                        text: "Ajouter les infos",
+                        onPress: () => {
+                            if (isBookEmpty) {
+                                setIsEditingBook(true);
+                                setShowSuggestions(true);
+                            } else {
+                                setIsEditingAuthor(true);
+                                setShowAuthorSuggestions(true);
+                            }
+                        },
+                        style: "cancel"
+                    }
+                ]
+            );
+            return;
         }
+
+        await saveQuote(finalBook, finalAuthor);
     };
 
     const handleBookChange = (text: string) => {
@@ -280,17 +317,52 @@ export default function ScanPreviewModal({
                     data: w
                 }));
 
-                const seenTitles = new Set<string>();
-                const combined: SuggestionItem[] = [];
+                const scoreItem = (item: SuggestionItem) =>
+                    (item.data?.image || item.data?.cover ? 4 : 0) +
+                    (item.data?.description ? 2 : 0) +
+                    (item.data?.pages ? 1 : 0);
+
+                const mergedMap = new Map<string, SuggestionItem>();
 
                 [...dbItems, ...localMatches, ...inventaireItems].forEach(item => {
-                    if (!seenTitles.has(item.title.toLowerCase())) {
-                        seenTitles.add(item.title.toLowerCase());
-                        combined.push(item);
+                    const key = item.title.trim().toLowerCase();
+                    const existing = mergedMap.get(key);
+                    if (!existing) {
+                        mergedMap.set(key, { ...item });
+                    } else {
+                        // Merge missing properties from the alternative edition/item
+                        if (!existing.author && item.author) existing.author = item.author;
+                        if (!existing.data?.description && item.data?.description) {
+                            existing.data = { ...existing.data, description: item.data.description };
+                        }
+                        if (!existing.data?.image && item.data?.image) {
+                            existing.data = { ...existing.data, image: item.data.image };
+                        }
+                        if (!existing.data?.cover && item.data?.cover) {
+                            existing.data = { ...existing.data, cover: item.data.cover };
+                        }
+                        if (!existing.data?.uri && item.data?.uri) {
+                            existing.data = { ...existing.data, uri: item.data.uri };
+                        }
+
+                        // If the new item has a higher overall metadata richness score, prefer it as the base
+                        if (scoreItem(item) > scoreItem(existing)) {
+                            mergedMap.set(key, {
+                                ...item,
+                                author: item.author || existing.author,
+                                data: {
+                                    ...item.data,
+                                    description: item.data?.description || existing.data?.description,
+                                    image: item.data?.image || existing.data?.image || item.data?.cover || existing.data?.cover,
+                                    cover: item.data?.cover || existing.data?.cover || item.data?.image || existing.data?.image,
+                                    uri: item.data?.uri || existing.data?.uri,
+                                }
+                            });
+                        }
                     }
                 });
 
-                setSearchSuggestions(combined);
+                setSearchSuggestions(Array.from(mergedMap.values()));
             } catch (error) {
                 console.error("Error searching books", error);
             } finally {
@@ -468,48 +540,69 @@ export default function ScanPreviewModal({
                                                                     {isLoadingSuggestions && (
                                                                         <ActivityIndicator color={colors.primary} size="small" style={{ padding: 8 }} />
                                                                     )}
-                                                                    {displaySuggestions.map((item, index) => (
-                                                                        <TouchableOpacity
-                                                                            key={`${item.title}-${index}`}
-                                                                            style={styles.suggestionItem}
-                                                                            onPress={async () => {
-                                                                                if (item.type === 'inventaire' && item.data) {
-                                                                                    setIsLoadingSuggestions(true);
-                                                                                    try {
-                                                                                        await httpClient.post('/books/import', {
-                                                                                            title: item.title,
-                                                                                            inventaireUri: item.data.uri,
-                                                                                            authors: item.data.authors || [],
-                                                                                            cover: item.data.image || null,
-                                                                                            description: item.data.description || '',
-                                                                                        });
-                                                                                        if (item.data.authors && item.data.authors.length > 0) {
-                                                                                            setEditedAuthor(item.data.authors[0]);
-                                                                                        }
-                                                                                    } catch (e) {
-                                                                                        console.error('[ScanPreviewModal] Failed to import Inventaire book:', e);
-                                                                                    }
-                                                                                    setIsLoadingSuggestions(false);
-                                                                                } else if (item.author) {
-                                                                                    setEditedAuthor(typeof item.author === 'string' ? item.author : getAuthorName(item.author));
-                                                                                }
-                                                                                setEditedBook(item.title);
-                                                                                setIsEditingBook(false);
-                                                                                setShowSuggestions(false);
-                                                                            }}
-                                                                        >
-                                                                            <BookIcon size={14} color={item.type === 'inventaire' ? colors.primary : colors.textTertiary} style={{ marginRight: 8 }} />
-                                                                            <View style={{ flex: 1 }}>
-                                                                                <Text style={styles.suggestionText} numberOfLines={1}>{item.title}</Text>
-                                                                                {item.author ? (
-                                                                                    <Text style={styles.suggestionAuthorText} numberOfLines={1}>
-                                                                                        {getAuthorName(item.author)}
-                                                                                    </Text>
-                                                                                ) : null}
-                                                                            </View>
-                                                                        </TouchableOpacity>
-                                                                    ))}
+                                                                    {displaySuggestions.map((item, index) => {
+                                                                         const sItem = item as SuggestionItem;
+                                                                         return (
+                                                                             <TouchableOpacity
+                                                                                 key={`${item.title}-${index}`}
+                                                                                 style={styles.suggestionItem}
+                                                                                 onPress={async () => {
+                                                                                     setIsLoadingSuggestions(true);
+                                                                                     try {
+                                                                                         const resolved = await resolveAndImportBook(
+                                                                                             {
+                                                                                                 title: item.title,
+                                                                                                 author: typeof item.author === 'string' ? item.author : undefined,
+                                                                                                 inventaireUri: sItem.data?.uri || sItem.data?.inventaireUri,
+                                                                                                 cover: sItem.data?.image || sItem.data?.cover,
+                                                                                                 bookData: sItem.data,
+                                                                                             },
+                                                                                             {
+                                                                                                 getBookById,
+                                                                                                 getBookByTitle,
+                                                                                                 getBookByInventaireUri,
+                                                                                                 importBook,
+                                                                                                 getAuthorByName,
+                                                                                             }
+                                                                                         );
+                                                                                         const isValidAuthorName = (name?: string | null) => {
+                                                                                              if (!name) return false;
+                                                                                              const low = name.trim().toLowerCase();
+                                                                                              return low !== '' && low !== 'auteur inconnu' && low !== 'null' && !low.startsWith('unknown');
+                                                                                         };
 
+                                                                                         if (resolved.author?.name && isValidAuthorName(resolved.author.name)) {
+                                                                                             setEditedAuthor(resolved.author.name);
+                                                                                         } else if (sItem.data?.authors && sItem.data.authors.length > 0 && isValidAuthorName(sItem.data.authors[0])) {
+                                                                                             setEditedAuthor(sItem.data.authors[0]);
+                                                                                         } else if (item.author) {
+                                                                                             const rawAuthor = typeof item.author === 'string' ? item.author : getAuthorName(item.author);
+                                                                                             if (isValidAuthorName(rawAuthor)) {
+                                                                                                 setEditedAuthor(rawAuthor);
+                                                                                             }
+                                                                                         }
+                                                                                     } catch (e) {
+                                                                                         console.error('[ScanPreviewModal] Failed to resolve and import book:', e);
+                                                                                     } finally {
+                                                                                         setIsLoadingSuggestions(false);
+                                                                                     }
+                                                                                     setEditedBook(item.title);
+                                                                                     setIsEditingBook(false);
+                                                                                     setShowSuggestions(false);
+                                                                                 }}
+                                                                             >
+                                                                                 <BookIcon size={14} color={item.type === 'inventaire' ? colors.primary : colors.textTertiary} style={{ marginRight: 8 }} />
+                                                                                 <View style={{ flex: 1 }}>
+                                                                                     <Text style={styles.suggestionText} numberOfLines={1}>{item.title}</Text>
+                                                                                     {item.author ? (
+                                                                                         <Text style={styles.suggestionAuthorText} numberOfLines={1}>
+                                                                                             {getAuthorName(item.author)}
+                                                                                         </Text>
+                                                                                     ) : null}
+                                                                                 </View>
+                                                                             </TouchableOpacity>
+                                                                         );
+                                                                     })}
                                                                 </ScrollView>
                                                             </View>
                                                         )}
@@ -677,36 +770,22 @@ export default function ScanPreviewModal({
                             ref={cannonConfettiRef}
                             autoplay={false}
                             gravity={3}
-                            infinite={false}
                             colors={['#20B8CD', '#8B5CF6', '#EC4899', '#10B981', '#F59E0B', '#3B82F6']}
                             onAnimationEnd={() => cannonConfettiRef.current?.reset()}
-                            containerStyle={StyleSheet.absoluteFill}
                         >
                             <CannonConfetti.Origin
                                 position="bottom-left"
-                                count={100}
+                                count={150}
                                 initialSpeed={3}
-                                spread={Math.PI / 4}
                             >
                                 <CannonConfetti.Flake size={12} radius={6} />
                             </CannonConfetti.Origin>
-
-                            <CannonConfetti.Origin
-                                position="bottom-center"
-                                count={100}
-                                initialSpeed={4}
-                                spread={Math.PI / 3}
-                            >
-                                <CannonConfetti.Flake size={10} />
-                            </CannonConfetti.Origin>
-
                             <CannonConfetti.Origin
                                 position="bottom-right"
-                                count={100}
+                                count={150}
                                 initialSpeed={3}
-                                spread={Math.PI / 4}
                             >
-                                <CannonConfetti.Flake size={14} radius={4} />
+                                <CannonConfetti.Flake size={12} />
                             </CannonConfetti.Origin>
                         </CannonConfetti>
                     </View>

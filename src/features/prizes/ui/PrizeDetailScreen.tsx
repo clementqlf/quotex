@@ -1,117 +1,39 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTheme } from '@/src/app/providers/ThemeContext';
+import { AppText, Badge, Button, IconButton } from '@/src/shared/ui';
+import { PrizeSkeleton } from '@/src/shared/ui/skeletons/PrizeSkeleton';
 import { httpClient } from '@/src/shared/api/HttpClient';
 import { PrizeService } from '@/src/shared/api/PrizeService';
 import { LiteraryPrize, LiteraryPrizeLaureate } from '@/src/shared/api/types';
-import { runSPARQL } from '@/src/entities/author/api/WikidataService';
+import { AboutBlock } from '@/src/shared/ui/blocks/AboutBlock';
 import { useSmartNavigation } from '@/src/shared/lib/hooks/useSmartNavigation';
-import { ThemeColors } from '@/src/shared/theme';
+import { ThemeColors, tokens as defaultTokens } from '@/src/shared/theme';
 import { FlashList } from '@shopify/flash-list';
-import { useFocusEffect, useRouter } from 'expo-router';
-import { ArrowLeft, Award, BookOpen, Calendar, User } from 'lucide-react-native';
+import { useFocusEffect } from 'expo-router'; import { useRouter } from '@/src/shared/navigation/useRouter';
+import { ArrowLeft, Award, BookOpen } from 'lucide-react-native';
 import React, { useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
   StyleSheet,
-  Text,
   TouchableOpacity,
   View
 } from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-export const PrizeSkeleton = ({ colors }: { colors: ThemeColors }) => {
-  const opacity = useSharedValue(0.3);
 
-  React.useEffect(() => {
-    opacity.value = withRepeat(
-      withSequence(
-        withTiming(0.8, { duration: 1000 }),
-        withTiming(0.3, { duration: 1000 })
-      ),
-      -1,
-      true
-    );
-  }, [opacity]);
-
-  const animatedStyle = useAnimatedStyle(() => ({ opacity: opacity.value }));
-
-  return (
-    <View style={{ flex: 1, padding: 16 }}>
-       <View style={{ alignItems: 'center', marginBottom: 24, marginTop: 16 }}>
-          <Animated.View style={[{ width: 100, height: 100, borderRadius: 50, backgroundColor: colors.surfaceHighlight, marginBottom: 16 }, animatedStyle]} />
-          <Animated.View style={[{ width: '60%', height: 28, borderRadius: 4, backgroundColor: colors.surfaceHighlight, marginBottom: 8 }, animatedStyle]} />
-       </View>
-       
-       <Animated.View style={[{ width: '100%', height: 120, borderRadius: 16, backgroundColor: colors.surfaceHighlight, marginBottom: 24 }, animatedStyle]} />
-       <Animated.View style={[{ width: '100%', height: 80, borderRadius: 16, backgroundColor: colors.surfaceHighlight, marginBottom: 24 }, animatedStyle]} />
-       
-       <Animated.View style={[{ width: '30%', height: 24, borderRadius: 4, backgroundColor: colors.surfaceHighlight, marginBottom: 16 }, animatedStyle]} />
-       <Animated.View style={[{ width: '100%', height: 100, borderRadius: 12, backgroundColor: colors.surfaceHighlight, marginBottom: 12 }, animatedStyle]} />
-       <Animated.View style={[{ width: '100%', height: 100, borderRadius: 12, backgroundColor: colors.surfaceHighlight, marginBottom: 12 }, animatedStyle]} />
-    </View>
-  );
-};
 
 interface PrizeDetailScreenProps {
     prizeId?: number;
     prizeData?: string;
 }
 
-const fetchExternalPrizeDetails = async (inventaireUri: string) => {
-    if (!inventaireUri.startsWith('wd:')) return null;
-    const qid = inventaireUri.substring(3);
-    const sparql = `
-        SELECT ?inception ?conferredByLabel ?founderLabel WHERE {
-          OPTIONAL { wd:${qid} wdt:P571 ?inception . }
-          OPTIONAL {
-            wd:${qid} wdt:P1027 ?conferredBy .
-            OPTIONAL { ?conferredBy rdfs:label ?lblFr. FILTER(LANG(?lblFr) = "fr") }
-            OPTIONAL { ?conferredBy rdfs:label ?lblEn. FILTER(LANG(?lblEn) = "en") }
-            BIND(COALESCE(?lblFr, ?lblEn) AS ?conferredByLabel)
-          }
-          OPTIONAL {
-            wd:${qid} wdt:P112 ?founder .
-            OPTIONAL { ?founder rdfs:label ?lblFounderFr. FILTER(LANG(?lblFounderFr) = "fr") }
-            OPTIONAL { ?founder rdfs:label ?lblFounderEn. FILTER(LANG(?lblFounderEn) = "en") }
-            BIND(COALESCE(?lblFounderFr, ?lblFounderEn) AS ?founderLabel)
-          }
-        } LIMIT 1
-        `;
-    const bindings = await runSPARQL(sparql, 6000);
-    const binding = bindings[0];
-    if (!binding) return null;
-
-    const inceptionRaw = binding.inception?.value;
-    const inceptionYear = inceptionRaw ? inceptionRaw.substring(0, 4) : null;
-    const founder = binding.conferredByLabel?.value || binding.founderLabel?.value || null;
-
-    return { inceptionYear, founder };
-};
-
-const fetchWikipediaDescription = async (title: string): Promise<string | null> => {
-    try {
-        const url = `https://fr.wikipedia.org/w/api.php?action=query&prop=extracts&exsentences=6&explaintext=1&exintro=1&titles=${encodeURIComponent(title)}&format=json&origin=*`;
-        const res = await fetch(url);
-        if (!res.ok) return null;
-        const data = await res.json();
-        const pages = data.query?.pages;
-        if (!pages) return null;
-        const pageId = Object.keys(pages)[0];
-        if (pageId === '-1') return null;
-        const extract = pages[pageId]?.extract;
-        return extract && extract.trim().length > 0 ? extract.trim() : null;
-    } catch (e) {
-        console.warn('[PrizeDetail] Failed to fetch Wikipedia description:', e);
-        return null;
-    }
-};
+// Wikipedia and Wikidata enrichment are handled on the server side via syncPrize
 
 export default function PrizeDetailScreen({ prizeId, prizeData }: PrizeDetailScreenProps) {
     const router = useRouter();
-    const { colors } = useTheme();
-    const styles = React.useMemo(() => createStyles(colors), [colors]);
+    const { colors, tokens = defaultTokens } = useTheme();
+    const styles = React.useMemo(() => createStyles(colors, tokens), [colors, tokens]);
     const { navigateToAuthor, navigateToBook } = useSmartNavigation();
     const queryClient = useQueryClient();
     
@@ -211,30 +133,27 @@ export default function PrizeDetailScreen({ prizeId, prizeData }: PrizeDetailScr
                     // Enrich missing covers
                     enrichMissingCovers(prize.laureates);
                     
-                    // Fetch external metadata if we have a Wikidata/Inventaire URI
-                    if (prize.inventaireUri) {
-                        const extData = await fetchExternalPrizeDetails(prize.inventaireUri);
-                        if (extData) {
-                            // Note: prize comes from useQuery, we can't modify it directly
-                            // This would require using queryClient.setQueryData
-                        }
-                    }
-                    
-                    // If description is missing or too short, enrich it from Wikipedia
+                    // If description is missing/too short, or metadata is missing, sync in background
                     const currentDesc = prize.description || '';
-                    if (currentDesc.length < 50 || currentDesc.toLowerCase() === 'prix littéraire français') {
-                        const wikiTitle = prize.wikipediaTitle || prize.name;
-                        const wikiDesc = await fetchWikipediaDescription(wikiTitle);
-                        if (wikiDesc) {
-                            // Note: prize comes from useQuery, we can't modify it directly
-                        }
+                    const needsDescription = currentDesc.length < 50 || currentDesc.toLowerCase() === 'prix littéraire français';
+                    const needsMetadata = !prize.inceptionYear || !prize.founder;
+                    const needsLaureates = !prize.laureates || prize.laureates.length === 0;
+
+                    if (resolvedPrizeId && prize.inventaireUri && (needsDescription || needsMetadata || needsLaureates)) {
+                        console.log('[PrizeDetail] Prize missing full metadata or description in DB, triggering backend sync...');
+                        PrizeService.syncPrize({ prizeUri: prize.inventaireUri })
+                            .then(() => {
+                                console.log('[PrizeDetail] Sync completed, invalidating query cache...');
+                                queryClient.invalidateQueries({ queryKey: ['prize', resolvedPrizeId] });
+                            })
+                            .catch(e => console.warn('[PrizeDetail] Background sync for metadata enrichment failed:', e));
                     }
                 } catch (error) {
                     console.error('[PrizeDetail] Failed to enrich prize:', error);
                 }
             };
             enrich();
-        }, [prize, enrichMissingCovers])
+        }, [prize, enrichMissingCovers, resolvedPrizeId, queryClient])
     );
 
     const loadNextBatch = async () => {
@@ -281,17 +200,13 @@ export default function PrizeDetailScreen({ prizeId, prizeData }: PrizeDetailScr
         return (
             <SafeAreaView style={styles.container}>
                 <View style={styles.header}>
-                    <TouchableOpacity
+                    <IconButton
+                        icon={<ArrowLeft size={24} color={colors.text} />}
                         onPress={() => router.back()}
-                        style={styles.backButton}
-                        accessible={true}
                         accessibilityLabel="Retour"
-                        accessibilityRole="button"
                         testID="back-button"
-                    >
-                        <ArrowLeft size={24} color={colors.text} />
-                    </TouchableOpacity>
-                    <Text style={styles.headerTitle} numberOfLines={1}>Prix Littéraire</Text>
+                    />
+                    <AppText style={styles.headerTitle} numberOfLines={1}>Prix Littéraire</AppText>
                 </View>
                 <PrizeSkeleton colors={colors} />
             </SafeAreaView>
@@ -301,17 +216,12 @@ export default function PrizeDetailScreen({ prizeId, prizeData }: PrizeDetailScr
     if (!prize) {
         return (
             <View style={[styles.container, styles.centerContainer]}>
-                <Text style={styles.errorText}>Prix non trouvé.</Text>
-                <TouchableOpacity
+                <AppText style={styles.errorText}>Prix non trouvé.</AppText>
+                <Button
+                    title="Retour"
                     onPress={() => router.back()}
-                    style={styles.backButtonInline}
-                    accessible={true}
-                    accessibilityLabel="Retour"
-                    accessibilityRole="button"
                     testID="back-button"
-                >
-                    <Text style={styles.backButtonText}>Retour</Text>
-                </TouchableOpacity>
+                />
             </View>
         );
     }
@@ -355,17 +265,15 @@ export default function PrizeDetailScreen({ prizeId, prizeData }: PrizeDetailScr
                                         accessibilityRole="button"
                                         testID="laureate-book-title"
                                     >
-                                        <Text style={styles.laureateBookTitle} numberOfLines={2}>
+                                        <AppText style={styles.laureateBookTitle} numberOfLines={2}>
                                             {item.book.title}
-                                        </Text>
+                                        </AppText>
                                     </TouchableOpacity>
                                 ) : (
-                                    <Text style={styles.laureateBookTitle}>Œuvre non renseignée</Text>
+                                    <AppText style={styles.laureateBookTitle}>Œuvre non renseignée</AppText>
                                 )}
                             </View>
-                            <View style={styles.yearBadge}>
-                                <Text style={styles.yearBadgeText}>{item.year}</Text>
-                            </View>
+                            <Badge variant="secondary" label={item.year.toString()} />
                         </View>
 
                         <TouchableOpacity
@@ -375,7 +283,7 @@ export default function PrizeDetailScreen({ prizeId, prizeData }: PrizeDetailScr
                             accessibilityRole="button"
                             testID="laureate-author-name"
                         >
-                            <Text style={styles.laureateAuthorName}>{authorName}</Text>
+                            <AppText style={styles.laureateAuthorName}>{authorName}</AppText>
                         </TouchableOpacity>
                     </View>
                 </View>
@@ -386,17 +294,13 @@ export default function PrizeDetailScreen({ prizeId, prizeData }: PrizeDetailScr
     return (
         <SafeAreaView style={styles.container}>
             <View style={styles.header}>
-                <TouchableOpacity
+                <IconButton
+                    icon={<ArrowLeft size={24} color={colors.text} />}
                     onPress={() => router.back()}
-                    style={styles.backButton}
-                    accessible={true}
                     accessibilityLabel="Retour"
-                    accessibilityRole="button"
                     testID="back-button"
-                >
-                    <ArrowLeft size={24} color={colors.text} />
-                </TouchableOpacity>
-                <Text style={styles.headerTitle} numberOfLines={1}>Prix Littéraire</Text>
+                />
+                <AppText style={styles.headerTitle} numberOfLines={1}>Prix Littéraire</AppText>
             </View>
 
             <FlashList
@@ -423,36 +327,16 @@ export default function PrizeDetailScreen({ prizeId, prizeData }: PrizeDetailScr
                                     <Award size={48} color={colors.primary} />
                                 )}
                             </View>
-                            <Text style={styles.prizeName}>{prize.name}</Text>
+                            <AppText style={styles.prizeName}>{prize.name}</AppText>
                         </View>
 
-                        {prize.description && (
-                            <View style={styles.section}>
-                                <View style={styles.sectionHeader}>
-                                    <Award size={16} color={colors.primary} />
-                                    <Text style={styles.sectionTitle}>À propos du prix</Text>
-                                </View>
-                                <Text style={styles.prizeDesc}>{prize.description}</Text>
-                            </View>
-                        )}
-
-                        <View style={styles.detailContainerSection}>
-                            <View style={styles.detailsContainer}>
-                                <View style={styles.detailItem}>
-                                    <Calendar size={16} color={colors.textTertiary} />
-                                    <Text style={styles.detailLabel}>Création</Text>
-                                    <Text style={styles.detailValue}>{prize.inceptionYear || 'Inconnu'}</Text>
-                                </View>
-                                <View style={styles.detailItem}>
-                                    <User size={16} color={colors.textTertiary} />
-                                    <Text style={styles.detailLabel}>Créateur</Text>
-                                    <Text style={styles.detailValue}>{prize.founder || 'Inconnu'}</Text>
-                                </View>
-                            </View>
-                        </View>
+                        <AboutBlock
+                            type="prize"
+                            prize={prize}
+                        />
                         
                         <View style={styles.divider} />
-                        <Text style={styles.palmaresTitle}>Palmarès</Text>
+                        <AppText style={styles.palmaresTitle}>Palmarès</AppText>
                     </View>
                 }
                 contentContainerStyle={styles.listContent}
@@ -461,7 +345,7 @@ export default function PrizeDetailScreen({ prizeId, prizeData }: PrizeDetailScr
     );
 }
 
-const createStyles = (colors: ThemeColors) => StyleSheet.create({
+const createStyles = (colors: ThemeColors, tokens: any) => StyleSheet.create({
     container: {
         flex: 1,
         backgroundColor: colors.background,
@@ -473,27 +357,27 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     header: {
         flexDirection: 'row',
         alignItems: 'center',
-        padding: 16,
-        gap: 16,
+        padding: tokens.spacing.md,
+        gap: tokens.spacing.md,
         borderBottomWidth: 1,
         borderBottomColor: colors.border,
     },
     backButton: {
-        padding: 4,
+        padding: tokens.spacing.xs,
     },
     headerTitle: {
-        fontSize: 18,
-        fontWeight: '600',
+        fontSize: tokens.typography.fontSize.lg,
+        fontWeight: tokens.typography.fontWeight.semibold,
         color: colors.text,
         flex: 1,
     },
     prizeHeaderContainer: {
-        paddingHorizontal: 16,
-        paddingTop: 8,
+        paddingHorizontal: tokens.spacing.md,
+        paddingTop: tokens.spacing.sm,
     },
     prizeHeader: {
         alignItems: 'center',
-        paddingVertical: 24,
+        paddingVertical: tokens.spacing.lg,
     },
     prizeImageContainer: {
         width: 100,
@@ -502,7 +386,7 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
         backgroundColor: colors.primaryLight,
         justifyContent: 'center',
         alignItems: 'center',
-        marginBottom: 16,
+        marginBottom: tokens.spacing.md,
         overflow: 'hidden',
     },
     prizeImage: {
@@ -511,108 +395,108 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
         resizeMode: 'cover',
     },
     prizeName: {
-        fontSize: 24,
-        fontWeight: 'bold',
+        fontSize: tokens.typography.fontSize.xxl,
+        fontWeight: tokens.typography.fontWeight.bold,
         color: colors.text,
         textAlign: 'center',
-        marginBottom: 8,
+        marginBottom: tokens.spacing.sm,
     },
     section: {
         backgroundColor: colors.surface,
         borderWidth: 1,
         borderColor: colors.surfaceHighlight,
-        borderRadius: 16,
-        padding: 16,
-        marginBottom: 24,
+        borderRadius: tokens.radii.lg,
+        padding: tokens.spacing.md,
+        marginBottom: tokens.spacing.lg,
     },
     sectionHeader: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 8,
-        marginBottom: 12,
+        gap: tokens.spacing.sm,
+        marginBottom: tokens.spacing.sm + 4,
     },
     sectionTitle: {
-        fontSize: 14,
-        fontWeight: '600',
+        fontSize: tokens.typography.fontSize.sm,
+        fontWeight: tokens.typography.fontWeight.semibold,
         color: colors.text,
     },
     prizeDesc: {
-        fontSize: 14,
-        lineHeight: 22,
+        fontSize: tokens.typography.fontSize.sm,
+        lineHeight: tokens.typography.lineHeight.md - 2,
         color: colors.textSecondary,
     },
     detailContainerSection: {
         backgroundColor: colors.surface,
         borderWidth: 1,
         borderColor: colors.surfaceHighlight,
-        borderRadius: 16,
-        padding: 16,
-        marginBottom: 24,
+        borderRadius: tokens.radii.lg,
+        padding: tokens.spacing.md,
+        marginBottom: tokens.spacing.lg,
     },
     detailsContainer: {
         flexDirection: 'row',
-        gap: 12,
+        gap: tokens.spacing.sm + 4,
     },
     detailItem: {
         flex: 1,
         alignItems: 'center',
-        gap: 6,
+        gap: tokens.spacing.xs + 2,
     },
     detailLabel: {
-        fontSize: 12,
+        fontSize: tokens.typography.fontSize.xs,
         color: colors.textTertiary,
-        fontWeight: '500',
+        fontWeight: tokens.typography.fontWeight.medium,
     },
     detailValue: {
-        fontSize: 13,
+        fontSize: tokens.typography.fontSize.xs + 1,
         color: colors.text,
-        fontWeight: '600',
+        fontWeight: tokens.typography.fontWeight.semibold,
         textAlign: 'center',
     },
     divider: {
         height: 1,
         backgroundColor: colors.border,
         width: '100%',
-        marginVertical: 24,
+        marginVertical: tokens.spacing.lg,
     },
     palmaresTitle: {
-        fontSize: 18,
-        fontWeight: '700',
+        fontSize: tokens.typography.fontSize.lg,
+        fontWeight: tokens.typography.fontWeight.bold,
         color: colors.text,
         alignSelf: 'flex-start',
-        marginBottom: 16,
+        marginBottom: tokens.spacing.md,
     },
     listContent: {
-        paddingBottom: 40,
+        paddingBottom: tokens.spacing.xxl,
     },
     footerLoader: {
-        paddingVertical: 20,
+        paddingVertical: tokens.spacing.xl - 12,
         alignItems: 'center',
         justifyContent: 'center',
     },
     laureateCard: {
         backgroundColor: colors.surface,
-        borderRadius: 12,
-        marginHorizontal: 16,
-        marginBottom: 12,
+        borderRadius: tokens.radii.md,
+        marginHorizontal: tokens.spacing.md,
+        marginBottom: tokens.spacing.sm + 4,
         borderWidth: 1,
         borderColor: colors.surfaceHighlight,
         overflow: 'hidden',
     },
     laureateCardContent: {
         flexDirection: 'row',
-        padding: 12,
+        padding: tokens.spacing.sm + 4,
     },
     laureateCover: {
         width: 60,
         height: 90,
-        borderRadius: 4,
+        borderRadius: tokens.radii.xs,
         backgroundColor: colors.surfaceHighlight,
     },
     laureateCoverPlaceholder: {
         width: 60,
         height: 90,
-        borderRadius: 4,
+        borderRadius: tokens.radii.xs,
         backgroundColor: colors.surfaceHighlight,
         justifyContent: 'center',
         alignItems: 'center',
@@ -621,49 +505,49 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     },
     laureateCardInfo: {
         flex: 1,
-        marginLeft: 16,
+        marginLeft: tokens.spacing.md,
         justifyContent: 'center',
     },
     laureateCardHeader: {
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'flex-start',
-        marginBottom: 4,
+        marginBottom: tokens.spacing.xs,
     },
     laureateAuthorName: {
-        fontSize: 14,
+        fontSize: tokens.typography.fontSize.sm,
         color: colors.primary,
         marginTop: 2,
     },
     yearBadge: {
         backgroundColor: colors.surfaceHighlight,
-        paddingHorizontal: 8,
+        paddingHorizontal: tokens.spacing.sm,
         paddingVertical: 2,
-        borderRadius: 4,
+        borderRadius: tokens.radii.xs,
     },
     yearBadgeText: {
-        fontSize: 12,
-        fontWeight: '700',
+        fontSize: tokens.typography.fontSize.xs,
+        fontWeight: tokens.typography.fontWeight.bold,
         color: colors.textTertiary,
     },
     laureateBookTitle: {
-        fontSize: 16,
-        fontWeight: '600',
+        fontSize: tokens.typography.fontSize.md,
+        fontWeight: tokens.typography.fontWeight.semibold,
         color: colors.text,
     },
     errorText: {
-        fontSize: 16,
+        fontSize: tokens.typography.fontSize.md,
         color: colors.textSecondary,
-        marginBottom: 16,
+        marginBottom: tokens.spacing.md,
     },
     backButtonInline: {
-        paddingVertical: 8,
-        paddingHorizontal: 16,
+        paddingVertical: tokens.spacing.sm,
+        paddingHorizontal: tokens.spacing.md,
         backgroundColor: colors.primary,
-        borderRadius: 8,
+        borderRadius: tokens.radii.sm,
     },
     backButtonText: {
         color: '#FFFFFF',
-        fontWeight: '600',
+        fontWeight: tokens.typography.fontWeight.semibold,
     }
 });

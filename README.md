@@ -103,6 +103,25 @@ Le dossier [scripts/](file:///Users/chantreau/quotex/scripts) contient des autom
 
 ---
 
+## 🚀 Déploiement Supabase (GitHub Actions)
+
+Le workflow `.github/workflows/ci-cd.yml` déploie les migrations puis toutes les Edge Functions après la réussite des tests :
+
+*   La branche `develop` déploie vers l'environnement GitHub `development`.
+*   La branche `main` déploie vers l'environnement GitHub `production`.
+
+Pour l'activer :
+
+1. Créez et poussez la branche `develop` depuis `main`.
+2. Dans **Settings → Environments**, créez `development` et `production`.
+3. Dans chaque environnement, définissez la variable `SUPABASE_PROJECT_REF` avec la référence du projet Supabase correspondant.
+4. Dans chaque environnement, ajoutez les secrets `SUPABASE_ACCESS_TOKEN` et `SUPABASE_DB_PASSWORD`. Utilisez un token d'accès Supabase autorisé sur les deux projets et le mot de passe de base de données propre à chacun.
+5. Dans l'environnement `production`, configurez des réviseurs requis pour approuver le déploiement avant son exécution.
+
+Les secrets de runtime des Edge Functions, notamment `DATABASE_URL`, doivent rester configurés dans les paramètres de chaque projet Supabase et ne doivent pas être ajoutés au dépôt.
+
+---
+
 ## 🤖 Directives Importantes pour les Agents IA (LLM)
 
 Si vous êtes une IA (Claude, Antigravity, Copilot, etc.) et que vous m'aidez à coder, **lisez attentivement et respectez scrupuleusement les règles suivantes** :

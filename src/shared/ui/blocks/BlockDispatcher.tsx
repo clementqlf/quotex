@@ -3,6 +3,7 @@ import ReviewBlock from '@/src/entities/review/ui/ReviewBlock';
 import type { BlockData } from '@/src/shared/api/BlockService';
 import { Author, Book, Quote } from '@/src/shared/api/types';
 import { BlockKey } from '@/src/shared/config/blocks';
+import { getBlockDataArray } from '@/src/shared/lib/dataHelpers';
 import React from 'react';
 import { Text, View } from 'react-native';
 import type { Definition } from './DefinitionBlock';
@@ -15,8 +16,7 @@ import { DefinitionBlock } from './DefinitionBlock';
 import { EditionsBlock } from './EditionsBlock';
 import { NotesBlock } from './NotesBlock';
 import { SavedQuotesBlock } from './SavedQuotesBlock';
-import { SimilarAuthorsBlock } from './SimilarAuthorsBlock';
-import { SimilarBooksBlock } from './SimilarBooksBlock';
+import { SimilarBlock } from './SimilarBlock';
 
 // Defined context interface to pass necessary data to blocks
 export interface BlockContext {
@@ -41,6 +41,10 @@ export interface BlockContext {
 
     // State
     blockData?: BlockData;
+
+    // Shared refs and states for toolbar above keyboard
+    notesEditorRef?: React.MutableRefObject<any>;
+    onNotesFocusChange?: (isFocused: boolean) => void;
 }
 
 interface BlockDispatcherProps {
@@ -98,6 +102,8 @@ export const BlockDispatcher: React.FC<BlockDispatcherProps> = ({ blockId, conte
                     content={(blockData?.[blockId] ?? quote?.blockData?.[blockId] ?? '') as string}
                     onUpdate={(text) => onUpdateBlockData && onUpdateBlockData(blockId, text)}
                     onRemove={onRemove}
+                    notesEditorRef={context.notesEditorRef}
+                    onNotesFocusChange={context.onNotesFocusChange}
                 />
             );
 
@@ -119,17 +125,34 @@ export const BlockDispatcher: React.FC<BlockDispatcherProps> = ({ blockId, conte
         case 'similarBooks':
             // Data might come from book or quote's fetched book
             const similarBooks = book?.similarBooks || [];
-            return <SimilarBooksBlock books={similarBooks} onBookPress={(idOrTitle, uri) => onBookPress && onBookPress(idOrTitle, uri)} onRemove={onRemove} />;
+            const mappedBooks = similarBooks.map(b => {
+                if (typeof b === 'string') {
+                    return { title: b, image: null, id: undefined, inventaireUri: undefined };
+                }
+                return {
+                    title: b.title,
+                    image: b.cover,
+                    id: b.id,
+                    inventaireUri: b.inventaireUri
+                };
+            });
+            return <SimilarBlock type="book" items={mappedBooks} onPress={(idOrTitle, uri) => onBookPress && onBookPress(idOrTitle, uri)} onRemove={onRemove} />;
 
         case 'similarAuthors':
             const similarAuthors = author?.similarAuthors || [];
-            return <SimilarAuthorsBlock authors={similarAuthors} onAuthorPress={(n, uri) => onAuthorPress && onAuthorPress(n, uri)} onRemove={onRemove} />;
+            const mappedAuthors = similarAuthors.map(a => ({
+                title: a.name,
+                image: a.image,
+                id: a.id,
+                inventaireUri: a.inventaireUri
+            }));
+            return <SimilarBlock type="author" items={mappedAuthors} onPress={(n, uri) => onAuthorPress && onAuthorPress(n as string, uri)} onRemove={onRemove} />;
 
         case 'definition':
             // Quote Mode
             // We need to resolve definitions.
             // If manually edited, they are in blockData. If not, maybe in quote.definitions?
-            const defs = (blockData?.[blockId] ?? quote?.blockData?.[blockId] ?? []) as Definition[];
+            const defs = getBlockDataArray<Definition>(blockData ?? quote?.blockData, blockId);
 
             return (
                 <DefinitionBlock

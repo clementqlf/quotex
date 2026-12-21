@@ -19,40 +19,89 @@ import AnimatedSplashScreen from '@/src/shared/ui/AnimatedSplashScreen';
 import * as SplashScreen from 'expo-splash-screen';
 import MaskedView from '@react-native-masked-view/masked-view';
 import * as SystemUI from 'expo-system-ui';
+import { useFonts, InstrumentSerif_400Regular, InstrumentSerif_400Regular_Italic } from '@expo-google-fonts/instrument-serif';
+import { 
+  PlayfairDisplay_400Regular, 
+  PlayfairDisplay_400Regular_Italic,
+  PlayfairDisplay_500Medium_Italic 
+} from '@expo-google-fonts/playfair-display';
+import { Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold } from '@expo-google-fonts/inter';
+import { AppTourOverlay } from '@/src/features/app-tour/ui/AppTourOverlay';
+import { GlobalErrorBoundary } from '@/src/shared/infrastructure/monitoring/GlobalErrorBoundary';
+import { initMonitoring } from '@/src/shared/infrastructure/monitoring/sentry';
+import * as Sentry from '@sentry/react-native';
 
+Sentry.init({
+  dsn: 'https://7647f420f74078b00cf8af4087c33f8c@o4511774968578048.ingest.de.sentry.io/4511774974804048',
+
+  // Adds more context data to events (IP address, cookies, user, etc.)
+  // For more information, visit: https://docs.sentry.io/platforms/react-native/data-management/data-collected/
+  sendDefaultPii: true,
+
+  // Enable Logs
+  enableLogs: true,
+
+  // Configure Session Replay
+  replaysSessionSampleRate: 0.1,
+  replaysOnErrorSampleRate: 1,
+  integrations: [Sentry.mobileReplayIntegration(), Sentry.feedbackIntegration()],
+
+  // uncomment the line below to enable Spotlight (https://spotlightjs.com)
+  // spotlight: __DEV__,
+});
 
 // Keep the splash screen visible while we fetch resources
 SplashScreen.preventAutoHideAsync();
 
 // Pas d'unstable_settings pour laisser Expo Router gérer les groupes dynamiquement
 
+initMonitoring();
+
 const queryClient = new QueryClient();
 
-export default function RootLayout() {
+export default Sentry.wrap(function RootLayout() {
+  const [fontsLoaded] = useFonts({
+    PlayfairDisplay_400Regular,
+    PlayfairDisplay_400Regular_Italic,
+    PlayfairDisplay_500Medium_Italic,
+    InstrumentSerif_400Regular,
+    InstrumentSerif_400Regular_Italic,
+    Inter_400Regular,
+    Inter_500Medium,
+    Inter_600SemiBold,
+    Inter_700Bold,
+  });
+
+  if (!fontsLoaded) {
+    return null;
+  }
+
   return (
     <QueryClientProvider client={queryClient}>
       <GestureHandlerRootView style={{ flex: 1 }}>
         <SafeAreaProvider initialMetrics={initialWindowMetrics}>
           <ThemeProvider>
-            <AuthProvider>
-              <TabProvider>
-                <RepositoriesProvider>
-                  <NavigationProvider>
-                    <QuoteProvider>
-                      <AuthorProvider>
-                        <RootLayoutNav />
-                      </AuthorProvider>
-                    </QuoteProvider>
-                  </NavigationProvider>
-                </RepositoriesProvider>
-              </TabProvider>
-            </AuthProvider>
+            <GlobalErrorBoundary>
+              <AuthProvider>
+                <TabProvider>
+                  <RepositoriesProvider>
+                    <NavigationProvider>
+                      <QuoteProvider>
+                        <AuthorProvider>
+                          <RootLayoutNav />
+                        </AuthorProvider>
+                      </QuoteProvider>
+                    </NavigationProvider>
+                  </RepositoriesProvider>
+                </TabProvider>
+              </AuthProvider>
+            </GlobalErrorBoundary>
           </ThemeProvider>
         </SafeAreaProvider>
       </GestureHandlerRootView>
     </QueryClientProvider>
   );
-}
+});
 
 function RootLayoutNav() {
   useEffect(() => {
@@ -82,7 +131,7 @@ function RootLayoutNav() {
   );
 
   useEffect(() => {
-    console.log(`[Navigation] Opened Screen: ${pathname}`, params);
+    console.log(`[Navigation] Opened Screen: ${pathname}`, JSON.parse(paramsString));
   }, [pathname, paramsString]);
 
   // Track if safe area is resolved
@@ -164,6 +213,7 @@ function RootLayoutNav() {
               <Stack.Screen name="(auth)" />
             </Stack>
             <StatusBar style={isDark ? 'light' : 'dark'} />
+            <AppTourOverlay />
           </NavThemeProvider>
         </AuthGuard>
       </MaskedView>

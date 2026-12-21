@@ -1,26 +1,32 @@
 import { useTabIndex } from '@/src/app/providers/TabContext';
 import { BlurView } from 'expo-blur';
-import { useRouter } from 'expo-router';
+import { useRouter } from '@/src/shared/navigation/useRouter';
+import { useSinglePress } from '@/src/shared/lib/pressUtils';
 import { Bookmark, Heart, MessageCircle, Share2, Sparkles, TrendingUp } from 'lucide-react-native';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Pressable,
   RefreshControl,
-  ScrollView,
   StyleSheet,
-  Text,
   TouchableOpacity,
-  View
+  View,
+  InteractionManager
 } from 'react-native';
+import { FlashList } from '@shopify/flash-list';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 
+import { AppText, Avatar, Card, TabBar, Button, IconButton, Badge } from '@/src/shared/ui';
 import { useTheme } from '@/src/app/providers/ThemeContext';
 import { useQuote } from '@/src/entities/quote/providers/QuoteProvider';
-import { UserAvatar } from '@/src/entities/user/ui/UserAvatar';
 import { getAuthorName, getBookTitle } from '@/src/shared/lib/dataHelpers';
 import { Quote } from '@/src/shared/api/types';
 import { ThemeColors } from '@/src/shared/theme';
+
+const FEED_TABS = [
+  { id: 'trends', label: 'Tendances' },
+  { id: 'following', label: 'Suivis' }
+];
 
 export default function SocialFeedScreen() {
   const router = useRouter();
@@ -32,52 +38,58 @@ export default function SocialFeedScreen() {
   const { tabIndex } = useTabIndex();
   const isFocused = tabIndex === 2;
 
+  const [activeTab, setActiveTab] = useState<'trends' | 'following'>('trends');
   const [showOverlay, setShowOverlay] = useState(true);
 
   useEffect(() => {
     if (isFocused) {
-      refreshQuotes();
+      const task = InteractionManager.runAfterInteractions(() => {
+        refreshQuotes();
+      });
+      return () => task.cancel();
     }
   }, [isFocused, refreshQuotes]);
 
-
-
   const FeedQuoteCard = ({ quote }: { quote: Quote }) => {
+    const handleUserPress = useSinglePress(() => {
+      router.push({ 
+        pathname: '/user-profile', 
+        params: { 
+          username: quote.user?.username 
+        } 
+      });
+    }, 500, [quote.user?.username]);
+
+    const handleQuotePress = useSinglePress(() => {
+      router.push({ pathname: '/quote-detail', params: { quoteId: quote.id } });
+    }, 500, [quote.id]);
+
     return (
-      <View style={styles.quoteCard}>
-        {/* User Info - Cliquable */}
+      <Card variant="flat" padding="md" style={styles.quoteCard}>
         <TouchableOpacity
           style={styles.userInfo}
           activeOpacity={0.7}
-          onPress={() => {
-            router.push({ 
-              pathname: '/user-profile', 
-              params: { 
-                username: quote.user?.username
-              } 
-            });
-          }}
+          onPress={handleUserPress}
           accessible={true}
           accessibilityLabel={`Profil de ${quote.user?.name}`}
           accessibilityRole="button"
           testID={`user-profile-${quote.user?.username}`}
         >
-          <UserAvatar
+          <Avatar
             user={quote.user}
             size={40}
             style={styles.avatar}
           />
           <View style={styles.userDetails}>
-            <Text style={styles.userName}>{quote.user?.name}</Text>
-            <Text style={styles.userMeta}>
+            <AppText style={styles.userName}>{quote.user?.name}</AppText>
+            <AppText style={styles.userMeta}>
               @{quote.user?.username} · {quote.time || quote.date}
-            </Text>
+            </AppText>
           </View>
         </TouchableOpacity>
 
-        {/* Quote content - clickable */}
         <Pressable
-          onPress={() => router.push({ pathname: '/quote-detail', params: { quoteId: quote.id } })}
+          onPress={handleQuotePress}
           style={({ pressed }) => ({ opacity: pressed ? 0.75 : 1 })}
           accessible={true}
           accessibilityLabel={`Citation de ${quote.user?.name} : ${quote.text}`}
@@ -91,141 +103,108 @@ export default function SocialFeedScreen() {
                 opacity={0.2}
               />
             </Svg>
-            <Text style={styles.quoteText}>{quote.text}</Text>
+            <AppText style={styles.quoteText}>{quote.text}</AppText>
 
-            {/* Book Tag */}
-            <View style={styles.bookTag}>
-              <Text style={styles.bookName}>{getBookTitle(quote.book)}</Text>
-              <Text style={styles.separator}>·</Text>
-              <Text style={styles.authorName}>{getAuthorName(quote.author)}</Text>
-            </View>
+            <Badge variant="outline">
+              <AppText style={styles.bookName}>{getBookTitle(quote.book)}</AppText>
+              <AppText style={styles.separator}>·</AppText>
+              <AppText style={styles.authorName}>{getAuthorName(quote.author)}</AppText>
+            </Badge>
           </View>
         </Pressable>
 
-        {/* Actions */}
         <View style={styles.actions}>
           <View style={styles.actionsLeft}>
-            <TouchableOpacity
-              style={styles.actionButton}
-              activeOpacity={0.7}
+            <Button
+              variant="ghost"
+              size="sm"
+              leftIcon={
+                <Heart
+                  size={20}
+                  fill={quote.isLiked ? colors.primary : 'transparent'}
+                  color={quote.isLiked ? colors.primary : colors.textTertiary}
+                />
+              }
               onPress={() => toggleLikeQuote(quote.id)}
-              accessible={true}
+              title={quote.likesCount.toString()}
+              textStyle={quote.isLiked ? styles.actionTextActive : styles.actionText}
               accessibilityLabel={`Aimer la citation de ${quote.user?.name}. Actuellement ${quote.likesCount} j'aime`}
-              accessibilityRole="button"
               testID={`like-button-${quote.id}`}
-            >
-              <Heart
-                size={20}
-                fill={quote.isLiked ? colors.primary : 'transparent'}
-                color={quote.isLiked ? colors.primary : colors.textTertiary}
-              />
-              <Text
-                style={[
-                  styles.actionText,
-                  quote.isLiked && styles.actionTextActive,
-                ]}
-              >
-                {quote.likesCount}
-              </Text>
-            </TouchableOpacity>
+            />
 
-            <TouchableOpacity
-              style={styles.actionButton}
-              activeOpacity={0.7}
-              accessible={true}
+            <Button
+              variant="ghost"
+              size="sm"
+              leftIcon={<MessageCircle size={20} color={colors.textTertiary} />}
+              title={(quote.comments || 0).toString()}
+              textStyle={styles.actionText}
               accessibilityLabel={`Commenter la citation de ${quote.user?.name}. Actuellement ${quote.comments} commentaires`}
-              accessibilityRole="button"
               testID={`comment-button-${quote.id}`}
-            >
-              <MessageCircle size={20} color={colors.textTertiary} />
-              <Text style={styles.actionText}>{quote.comments}</Text>
-            </TouchableOpacity>
+            />
 
-            <TouchableOpacity
-              style={styles.actionButton}
-              activeOpacity={0.7}
-              accessible={true}
+            <IconButton
+              variant="ghost"
+              size="sm"
+              icon={<Share2 size={20} color={colors.textTertiary} />}
               accessibilityLabel="Partager"
-              accessibilityRole="button"
               testID={`share-button-${quote.id}`}
-            >
-              <Share2 size={20} color={colors.textTertiary} />
-            </TouchableOpacity>
+            />
           </View>
 
-          <TouchableOpacity
+          <IconButton
+            variant="ghost"
+            size="sm"
+            icon={
+              <Bookmark
+                fill={quote.isSaved ? colors.primary : 'transparent'}
+                size={20}
+                color={quote.isSaved ? colors.primary : colors.textTertiary}
+              />
+            }
             onPress={() => toggleSaveQuote(quote.id)}
-            activeOpacity={0.7}
-            accessible={true}
             accessibilityLabel="Enregistrer dans ma collection"
-            accessibilityRole="button"
             testID={`save-button-${quote.id}`}
-          >
-            <Bookmark
-              fill={quote.isSaved ? colors.primary : 'transparent'}
-              size={20}
-              color={quote.isSaved ? colors.primary : colors.textTertiary}
-            />
-          </TouchableOpacity>
+          />
         </View>
-      </View>
+      </Card>
     );
   };
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.container}>
-      {/* Header */}
       <View style={styles.header}>
         <View style={styles.headerTop}>
           <View style={styles.headerLeft}>
             <TrendingUp size={24} color="#20B8CD" />
-            <Text style={styles.headerTitle}>Feed</Text>
+            <AppText style={styles.headerTitle}>Feed</AppText>
           </View>
         </View>
 
-        {/* Tabs */}
-        <View style={styles.tabs}>
-          <TouchableOpacity
-            style={styles.tabActive}
-            accessible={true}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: true }}
-            accessibilityLabel="Tendances"
-            testID="tab-trends"
-          >
-            <Text style={styles.tabTextActive}>Tendances</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.tabInactive}
-            accessible={true}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: false }}
-            accessibilityLabel="Suivis"
-            testID="tab-following"
-          >
-            <Text style={styles.tabTextInactive}>Suivis</Text>
-          </TouchableOpacity>
-        </View>
+        <TabBar
+          tabs={FEED_TABS}
+          activeTab={activeTab}
+          onTabPress={(tabId) => setActiveTab(tabId as 'trends' | 'following')}
+          style={styles.tabs}
+        />
       </View>
 
-      {/* Feed */}
-      <ScrollView
-        style={styles.scrollView}
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={isLoading}
-            onRefresh={refreshQuotes}
-            colors={[colors.primary]}
-            tintColor={colors.primary}
-          />
-        }
-      >
-        {feedQuotes.map((quote) => (
-          <FeedQuoteCard key={quote.id} quote={quote} />
-        ))}
-      </ScrollView>
+      <View style={styles.scrollView}>
+        <FlashList
+          data={feedQuotes}
+          renderItem={({ item }) => <FeedQuoteCard quote={item} />}
+          keyExtractor={(item) => item.id.toString()}
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={isLoading}
+              onRefresh={refreshQuotes}
+              colors={[colors.primary]}
+              tintColor={colors.primary}
+            />
+          }
+        />
+      </View>
       {showOverlay && (
         <View style={styles.overlayContainer} pointerEvents="auto">
           <BlurView intensity={isDark ? 30 : 50} tint={isDark ? "dark" : "light"} style={StyleSheet.absoluteFill}>
@@ -235,10 +214,10 @@ export default function SocialFeedScreen() {
                   <MessageCircle size={40} color={colors.primary} />
                   <Sparkles size={20} color={colors.primary} style={styles.miniSparkle} />
                 </View>
-                <Text style={styles.overlayTitle}>Bientôt disponible</Text>
-                <Text style={styles.overlaySubtitle}>
+                <AppText variant="h1" style={styles.overlayTitle}>Bientôt disponible</AppText>
+                <AppText style={styles.overlaySubtitle}>
                   {"Le flux social de Quotex arrive bientôt. Vous pourrez partager vos citations favorites, suivre d'autres lecteurs et échanger autour de vos lectures."}
-                </Text>
+                </AppText>
               </View>
             </View>
           </BlurView>
@@ -252,9 +231,9 @@ export default function SocialFeedScreen() {
           accessibilityLabel="Masquer ou afficher le voile bientôt disponible"
           accessibilityRole="button"
         >
-          <Text style={styles.devToggleText}>
+          <AppText style={styles.devToggleText}>
             {showOverlay ? "Masquer Voile" : "Afficher Voile"}
-          </Text>
+          </AppText>
         </TouchableOpacity>
       )}
     </SafeAreaView>
@@ -287,50 +266,6 @@ const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create
     fontSize: 20,
     color: colors.text,
   },
-  headerButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 8,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.surfaceHighlight,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  tabs: {
-    flexDirection: 'row',
-    gap: 8,
-    paddingHorizontal: 16,
-    paddingBottom: 16,
-  },
-  tabActive: {
-    flex: 1,
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-    borderRadius: 8,
-    backgroundColor: colors.primaryLight,
-    borderWidth: 1,
-    borderColor: 'rgba(32, 184, 205, 0.2)',
-    alignItems: 'center',
-  },
-  tabInactive: {
-    flex: 1,
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-    borderRadius: 8,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.surfaceHighlight,
-    alignItems: 'center',
-  },
-  tabTextActive: {
-    fontSize: 14,
-    color: colors.primary,
-  },
-  tabTextInactive: {
-    fontSize: 14,
-    color: colors.textSecondary,
-  },
   scrollView: {
     flex: 1,
   },
@@ -340,7 +275,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create
   quoteCard: {
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
-    padding: 16,
+    borderWidth: 0,
   },
   userInfo: {
     flexDirection: 'row',
@@ -359,15 +294,6 @@ const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create
     alignItems: 'center',
     overflow: 'hidden',
   },
-  avatarImage: {
-    width: '100%',
-    height: '100%',
-    borderRadius: 20,
-  },
-  avatarText: {
-    fontSize: 14,
-    color: colors.primary,
-  },
   userDetails: {
     flex: 1,
   },
@@ -382,29 +308,13 @@ const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create
   quoteContent: {
     marginBottom: 12,
   },
-  quoteIcon: {
-    fontSize: 24,
-    color: 'rgba(32, 184, 205, 0.2)',
-    marginBottom: 4,
-  },
   quoteText: {
     fontSize: 16,
     lineHeight: 24,
     color: colors.text,
     marginBottom: 12,
   },
-  bookTag: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.surfaceHighlight,
-    borderRadius: 8,
-    alignSelf: 'flex-start',
-  },
+
   bookName: {
     fontSize: 12,
     color: colors.primary,
@@ -427,17 +337,17 @@ const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create
     flexDirection: 'row',
     gap: 24,
   },
-  actionButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
+
   actionText: {
     fontSize: 14,
     color: colors.textTertiary,
   },
   actionTextActive: {
     color: colors.primary,
+  },
+  tabs: {
+    marginBottom: 0,
+    borderBottomWidth: 0,
   },
   overlayContainer: {
     ...StyleSheet.absoluteFill,
@@ -503,7 +413,6 @@ const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create
     right: 15,
   },
   overlayTitle: {
-    fontSize: 22,
     fontWeight: 'bold',
     color: colors.text,
     textAlign: 'center',

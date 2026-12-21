@@ -5,8 +5,15 @@
  */
 import { sql } from './db.ts';
 import * as api from './inventaire.api.ts';
+import { searchAuthorQid, getAuthorWorks } from './wikidata.ts';
+import { authorEnrichmentService } from './authorProviders.ts';
 
 export * from './inventaire.api.ts';
+
+// Wrapper with Wikidata fallback for external imports
+export const getInventaireAuthorDetails = (uri: string) => {
+  return authorEnrichmentService.getAuthorDetails(uri);
+};
 
 // ─── Deduplication ───────────────────────────────────────────────────────────
 export const activeAuthorEnrichments = new Map<number, Promise<any>>();
@@ -203,7 +210,7 @@ export const enrichWorkMetadata = async (uri: string): Promise<any> => {
     inventaireUri: nativeUri,
     authorUris: details.authorUris,
     wikipediaTitle: details.wikipediaTitle,
-    description: details.description || null,
+    description: null,
     pages: 0,
     authors: [],
   };
@@ -237,7 +244,7 @@ export const enrichWorkMetadata = async (uri: string): Promise<any> => {
 
   if (details.wikipediaTitle) {
     const synopsis = await api.fetchWikipediaSynopsis(details.wikipediaTitle, 'fr');
-    if (synopsis && synopsis.length > (result.description?.length || 0)) {
+    if (synopsis) {
       result.description = synopsis;
     }
   }
@@ -250,24 +257,29 @@ export const enrichWorkMetadata = async (uri: string): Promise<any> => {
     result.editions = editions;
 
     if (editions.length > 0) {
-      const scored = editions.map((e: any) => {
-        let score = 0;
-        if (e.languageUri === 'wd:Q150') score += 10;
-        if (e.cover?.includes('/img/entities/')) score += 5;
-        if (e.isbn) score += 2;
-        if (e.pages && e.pages > 0) score += 1;
-        return { ed: e, score };
-      }).sort((a: any, b: any) => b.score - a.score);
+      const sortedEditions = api.sortEditionsNewestFirst(editions);
 
-      const bestEd = scored[0].ed;
-      if (bestEd.cover) result.image = bestEd.cover;
+      // 1. Cover: Prioritize newest French edition cover, then newest edition cover
+      const edCover = api.extractBestCoverFromEditions(sortedEditions);
+      if (edCover) {
+        result.image = edCover;
+      }
 
-      const edWithPages = editions.find((e: any) => e.pages && e.pages > 0);
-      if (edWithPages) result.pages = edWithPages.pages;
+      // 2. Pages: Take pages from first edition with valid page count
+      const edWithPages = sortedEditions.find((e: any) => e.pages && e.pages > 0);
+      if (edWithPages?.pages) {
+        result.pages = edWithPages.pages;
+      }
 
-      if (!result.year) {
-        const edWithYear = editions.find((e: any) => e.publishDate);
-        if (edWithYear?.publishDate) result.year = parseInt(edWithYear.publishDate.substring(0, 4));
+      // 3. Year: Take original work year, or fallback to the OLDEST edition publish year (initial publication date)
+      result.year = api.extractInitialPublishYear(sortedEditions, result.year);
+
+      // 4. Description: Take description if present on any edition
+      if (!result.description) {
+        const edWithDesc = sortedEditions.find((e: any) => !!(e as any).description);
+        if ((edWithDesc as any)?.description) {
+          result.description = (edWithDesc as any).description;
+        }
       }
     }
   } catch (err) {
@@ -279,21 +291,20 @@ export const enrichWorkMetadata = async (uri: string): Promise<any> => {
 
 // ─── syncAuthorProfile ────────────────────────────────────────────────────────
 
-export const syncAuthorProfile = async (
+export const syncAuthorProfile = (
   authorId: number,
   authorName?: string,
   authorUri?: string
 ): Promise<any> => {
   if (activeAuthorEnrichments.has(authorId)) {
-    return activeAuthorEnrichments.get(authorId);
+    return activeAuthorEnrichments.get(authorId)!;
   }
 
   let resolvedUri: string | undefined = authorUri;
 
+  const enrichmentContext = { promise: null as Promise<any> | null };
   const enrichmentPromise = (async () => {
     try {
-      await sql`UPDATE "Author" SET "isEnriching" = true WHERE id = ${authorId}`.catch(() => {});
-
       const author = await getAuthor(authorId);
       if (!author) {
         console.error(`[Inventaire] Author with ID ${authorId} not found in database.`);
@@ -302,10 +313,15 @@ export const syncAuthorProfile = async (
 
       const SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
       const lastEnriched = author.lastEnrichedAt ? new Date(author.lastEnrichedAt).getTime() : 0;
-      if (Date.now() - lastEnriched < SEVEN_DAYS && author.description && author.description.length > 50) {
-        console.log(`[Inventaire] Author ${author.name} freshly enriched. Skipping.`);
+      if (Date.now() - lastEnriched < SEVEN_DAYS) {
+        console.log(`[Inventaire] Author ${author.name} recently enriched/attempted. Skipping.`);
+        // Ensure isEnriching is false if it was set
+        await sql`UPDATE "Author" SET "isEnriching" = false WHERE id = ${authorId}`.catch(() => {});
         return author;
       }
+
+      await sql`UPDATE "Author" SET "isEnriching" = true, "lastEnrichedAt" = now() WHERE id = ${authorId}`.catch(() => {});
+
 
       const nameToSearch = authorName || author.name;
       let uri = authorUri || author.inventaireUri;
@@ -315,21 +331,41 @@ export const syncAuthorProfile = async (
         console.log(`[Inventaire] Searching for better URI for author: "${nameToSearch}" (Current: ${uri || 'none'})`);
         const searchResults = await api.searchInventaireAuthors(nameToSearch, 5);
         if (searchResults.length > 0) {
-          // Prefer WD URI if available among results with same name
-          const bestMatch = searchResults.find(
-            (r: any) => r.label.toLowerCase().trim() === nameToSearch.toLowerCase().trim() && r.uri.startsWith('wd:')
-          ) || searchResults.find(
-            (r: any) => r.label.toLowerCase().trim() === nameToSearch.toLowerCase().trim()
-          ) || searchResults[0];
-          
-          if (bestMatch.uri.startsWith('wd:') || !uri) {
-            console.log(`[Inventaire] Selected best URI for "${nameToSearch}": ${bestMatch.uri} (replacing ${uri || 'none'})`);
-            uri = bestMatch.uri;
+          // Filter results that actually match the author name
+          const matchingResults = searchResults.filter(
+            (r: any) => api.compareAuthorNames(r.label, nameToSearch)
+          );
+
+          if (matchingResults.length > 0) {
+            // Prefer WD URI if available among matching results
+            const bestMatch = matchingResults.find((r: any) => r.uri.startsWith('wd:')) || matchingResults[0];
+            
+            if (bestMatch.uri.startsWith('wd:') || !uri) {
+              console.log(`[Inventaire] Selected best URI for "${nameToSearch}": ${bestMatch.uri} (replacing ${uri || 'none'})`);
+              uri = bestMatch.uri;
+            } else {
+              console.log(`[Inventaire] Keeping existing URI for "${nameToSearch}": ${uri}`);
+            }
           } else {
-            console.log(`[Inventaire] Keeping existing URI for "${nameToSearch}": ${uri}`);
+            console.log(`[Inventaire] No matching search results found for author: "${nameToSearch}" (checked ${searchResults.length} candidates, first was "${searchResults[0].label}")`);
           }
         } else {
           console.log(`[Inventaire] No search results found for author: "${nameToSearch}"`);
+        }
+
+        // Fallback: If we still don't have a valid wd: URI, try Wikidata's search API directly
+        if (!uri || uri.startsWith('inv:')) {
+          console.log(`[Inventaire] Fallback: Searching Wikidata directly for author: "${nameToSearch}"`);
+          const wdResult = await searchAuthorQid(nameToSearch);
+          if (wdResult && api.compareAuthorNames(wdResult.label, nameToSearch)) {
+            const wikidataUri = `wd:${wdResult.id}`;
+            console.log(`[Inventaire] Found Wikidata URI via fallback for "${nameToSearch}": ${wikidataUri} (${wdResult.label})`);
+            uri = wikidataUri;
+          } else if (wdResult) {
+            console.log(`[Inventaire] Fallback found Wikidata result "${wdResult.label}" for "${nameToSearch}", but name comparison failed.`);
+          } else {
+            console.log(`[Inventaire] Fallback found no Wikidata results for "${nameToSearch}"`);
+          }
         }
       }
 
@@ -342,7 +378,7 @@ export const syncAuthorProfile = async (
 
       // URI deduplication: if another enrichment is processing this URI, await it
       const activeUriPromise = activeUriEnrichments.get(uri);
-      if (activeUriPromise && activeUriPromise !== enrichmentPromise) {
+      if (activeUriPromise && activeUriPromise !== enrichmentContext.promise) {
         console.log(`[Inventaire] Awaiting active concurrent enrichment for URI ${uri}...`);
         await activeUriPromise;
         // After awaiting, this author might have been merged/deleted
@@ -360,7 +396,9 @@ export const syncAuthorProfile = async (
           return await syncAuthorProfile(existingWithUri[0].id, authorName, uri);
         }
       } else {
-        activeUriEnrichments.set(uri, enrichmentPromise);
+        if (enrichmentContext.promise) {
+          activeUriEnrichments.set(uri, enrichmentContext.promise);
+        }
       }
 
       // Check conflict
@@ -371,16 +409,16 @@ export const syncAuthorProfile = async (
         return await syncAuthorProfile(existingWithUri[0].id, authorName, uri);
       }
 
-      const details = await api.getInventaireAuthorDetails(uri);
+      const details = await authorEnrichmentService.getAuthorDetails(uri);
       if (!details) {
-        console.error(`[Inventaire] Failed to fetch details from API for author URI: ${uri}`);
+        console.error(`[Inventaire] Failed to fetch details from any provider for author URI: ${uri}`);
         return null;
       }
 
       const isNewEntity = uri !== author.inventaireUri;
-      let biography = isNewEntity ? (details.description || null) : (author.description || details.description || null);
+      let biography = isNewEntity ? null : (author.description || null);
 
-      if (details.wikipediaTitle && (!biography || biography.length < 100)) {
+      if (details.wikipediaTitle && (!biography || biography.length < 200)) {
         console.log(`[Inventaire] Fetching Wikipedia synopsis for: ${details.wikipediaTitle}`);
         const synopsis = await api.fetchWikipediaSynopsis(details.wikipediaTitle, 'fr');
         if (synopsis) biography = synopsis;
@@ -466,6 +504,7 @@ export const syncAuthorProfile = async (
     }
   })();
 
+  enrichmentContext.promise = enrichmentPromise;
   activeAuthorEnrichments.set(authorId, enrichmentPromise);
   return enrichmentPromise;
 };
@@ -487,54 +526,203 @@ export const discoverAuthorWorks = async (authorId: number, authorUri?: string):
       return;
     }
 
+    // Ensure database records the isEnriching state
+    await sql`UPDATE "Author" SET "isEnriching" = true WHERE id = ${authorId}`.catch(() => {});
+
     console.log(`[Inventaire] Starting discovery for author ${author.name} (${uri})`);
-    const workUris = await api.getAuthorWorkUris(uri);
-    console.log(`[Inventaire] Found ${workUris.length} works for author ${author.name}`);
-    if (!workUris.length) return;
+    let workUris: string[] = [];
+    try {
+      workUris = await api.getAuthorWorkUris(uri);
+    } catch (e) {
+      console.warn(`[Inventaire] Failed to fetch author work URIs from Inventaire for ${author.name}:`, e);
+    }
 
-    const limitedUris = workUris.slice(0, 50); // Reduced limit for safety
-    const CHUNK_SIZE = 10; // Smaller chunks
-
-    for (let i = 0; i < limitedUris.length; i += CHUNK_SIZE) {
-      const chunk = limitedUris.slice(i, i + CHUNK_SIZE);
-      console.log(`[Inventaire] Fetching details for works chunk ${i/CHUNK_SIZE + 1}`);
-      
-      const [workEntities, bestCovers] = await Promise.all([
-        api.getBatchInventaireDetails(chunk),
-        api.getBestNativeCovers(chunk)
-      ]);
-
-      for (const [wUri, details] of Object.entries(workEntities)) {
-        if (!details || !(details as any).title) continue;
-        const bookTitle = ((details as any).title as string).trim();
-        const finalCover = bestCovers[wUri] || (details as any).image || null;
-
-        const existing = await sql`
-          SELECT id, "inventaireUri" FROM "Book"
-          WHERE "inventaireUri" = ${wUri}
-          OR (title = ${bookTitle} AND "authorId" = ${authorId})
-          LIMIT 1
-        `;
-
-        if (!existing.length) {
-          try {
-            await sql`
-              INSERT INTO "Book" (title, "authorId", "inventaireUri", cover, year, description, genre)
-              VALUES (${bookTitle}, ${authorId}, ${wUri}, ${finalCover}, ${(details as any).year ?? 0}, '', '')
-            `;
-          } catch (err: any) {
-            if (err.code !== '23505') console.error(`[Inventaire] Failed to create book ${bookTitle}:`, err);
+    if (!workUris.length && uri.startsWith('wd:')) {
+      console.log(`[Inventaire] Falling back to Wikidata SPARQL to discover works for QID: ${uri}`);
+      try {
+        const qid = uri.substring(3);
+        const wdWorks = await getAuthorWorks(qid);
+        console.log(`[Inventaire] Found ${wdWorks.length} works on Wikidata for author ${author.name}`);
+        
+        for (const w of wdWorks) {
+          const wUri = `wd:${w.qid}`;
+          const bookTitle = w.title.trim();
+          let year = 0;
+          if (w.date) {
+            const match = w.date.match(/^(\d{4})/);
+            if (match) year = parseInt(match[1]);
           }
-        } else if (!existing[0].inventaireUri) {
-          await sql`UPDATE "Book" SET "inventaireUri" = ${wUri} WHERE id = ${existing[0].id}`.catch(() => {});
+          
+          let cover = null;
+          if (w.cover) {
+            cover = w.cover.replace('http://', 'https://');
+          }
+
+          const existing = await sql`
+            SELECT id, "inventaireUri", "openLibraryId" FROM "Book"
+            WHERE "inventaireUri" = ${wUri}
+            OR (title = ${bookTitle} AND "authorId" = ${authorId})
+            ORDER BY ("inventaireUri" = ${wUri}) DESC NULLS LAST
+            LIMIT 1
+          `;
+
+          if (!existing.length) {
+            try {
+              await sql`
+                INSERT INTO "Book" (title, "authorId", "inventaireUri", cover, year, description, genre, "openLibraryId")
+                VALUES (${bookTitle}, ${authorId}, ${wUri}, ${cover}, ${year}, '', ${w.genres || ''}, ${w.openLibraryId || null})
+                ON CONFLICT ("inventaireUri") DO NOTHING
+              `;
+            } catch (err) {
+              console.error(`[Inventaire] Failed to create book ${bookTitle} from Wikidata fallback:`, err);
+            }
+          } else {
+            const updates: Record<string, any> = {};
+            if (!existing[0].inventaireUri) updates.inventaireUri = wUri;
+            if (!existing[0].openLibraryId && w.openLibraryId) updates.openLibraryId = w.openLibraryId;
+            
+            if (Object.keys(updates).length > 0) {
+              await sql`UPDATE "Book" SET ${sql(updates)} WHERE id = ${existing[0].id}`.catch((err) => {
+                console.error(`[Inventaire] Failed to update discovered book ${existing[0].id}:`, err);
+              });
+            }
+          }
+        }
+      } catch (wdErr) {
+        console.error(`[Inventaire] Wikidata-based discovery failed for author ${author.name}:`, wdErr);
+      }
+    } else if (workUris.length > 0) {
+      const limitedUris = workUris.slice(0, 50); // Reduced limit for safety
+      const CHUNK_SIZE = 10; // Smaller chunks
+
+      for (let i = 0; i < limitedUris.length; i += CHUNK_SIZE) {
+        const chunk = limitedUris.slice(i, i + CHUNK_SIZE);
+        
+        // Fetch edition URIs in parallel for the current chunk of works
+        const editionUrisPerWork = await Promise.all(
+          chunk.map(async (wUri) => {
+            let edUris: string[] = [];
+            try {
+              edUris = await api.getWorkEditionUris(wUri);
+            } catch {
+              // ignore individual errors
+            }
+            return { wUri, hasEditions: edUris.length > 0 };
+          })
+        );
+
+        // Keep only works with at least one edition
+        const filteredChunk = editionUrisPerWork
+          .filter((x) => x.hasEditions)
+          .map((x) => x.wUri);
+
+        if (filteredChunk.length === 0) {
+          console.log(`[Inventaire] No works in chunk ${i / CHUNK_SIZE + 1} have editions. Skipping chunk.`);
+          continue;
+        }
+
+        console.log(
+          `[Inventaire] Fetching details for works chunk ${i / CHUNK_SIZE + 1} (${filteredChunk.length}/${chunk.length} have editions)`
+        );
+
+        const [workEntities, bestCovers] = await Promise.all([
+          api.getBatchInventaireDetails(filteredChunk).catch(() => ({})),
+          api.getBestNativeCovers(filteredChunk).catch(() => ({} as Record<string, string | null>)),
+        ]);
+
+        for (const [wUri, details] of Object.entries(workEntities)) {
+          if (!details || !(details as any).title) continue;
+          const bookTitle = ((details as any).title as string).trim();
+          
+          // Skip books with more than 3 co-authors (typically anthologies, encyclopedias, or compilations)
+          const authorUris = (details as any).authorUris || [];
+          if (authorUris.length > 3) {
+            console.log(`[Inventaire] Skipping multi-author work (likely anthology/textbook): "${bookTitle}" (Authors count: ${authorUris.length})`);
+            continue;
+          }
+
+          // Skip likely anthologies/compilations where the author is just a contributor
+          const lowerTitle = bookTitle.toLowerCase();
+          const authorNameLower = author.name.toLowerCase();
+          const authorLastName = authorNameLower.split(' ').pop() || '';
+          const hasAuthorLastName = authorLastName.length > 2 && lowerTitle.includes(authorLastName);
+          const hasAnthologyIndicator = [
+            'oxford book of',
+            'norton anthology',
+            'penguin book of',
+            'anthology of',
+            'anthologie de',
+            'recueil de',
+            'morceaux choisis'
+          ].some(ind => lowerTitle.includes(ind));
+
+          if (hasAnthologyIndicator && !hasAuthorLastName) {
+            console.log(`[Inventaire] Skipping likely anthology where author is only contributor: "${bookTitle}"`);
+            continue;
+          }
+
+          const finalCover = bestCovers[wUri] || (details as any).image || null;
+
+          const existing = await sql`
+            SELECT id, "inventaireUri" FROM "Book"
+            WHERE "inventaireUri" = ${wUri}
+            OR (title = ${bookTitle} AND "authorId" = ${authorId})
+            ORDER BY ("inventaireUri" = ${wUri}) DESC NULLS LAST
+            LIMIT 1
+          `;
+
+          if (!existing.length) {
+            try {
+              await sql`
+                INSERT INTO "Book" (title, "authorId", "inventaireUri", cover, year, description, genre)
+                VALUES (${bookTitle}, ${authorId}, ${wUri}, ${finalCover}, ${(details as any).year ?? 0}, '', '')
+                ON CONFLICT ("inventaireUri") DO NOTHING
+              `;
+            } catch (err) {
+              console.error(`[Inventaire] Failed to create book ${bookTitle}:`, err);
+            }
+          } else if (!existing[0].inventaireUri) {
+            await sql`UPDATE "Book" SET "inventaireUri" = ${wUri} WHERE id = ${existing[0].id}`.catch((err) => {
+              console.error(`[Inventaire] Failed to set Inventaire URI for book ${existing[0].id}:`, err);
+            });
+          }
         }
       }
     }
 
     console.log(`[Inventaire] Discovery complete for author ${author.name}`);
     await sql`UPDATE "Author" SET "lastDiscoveredAt" = now() WHERE id = ${authorId}`.catch(() => {});
+
+    // ─── Mark notable works ───────────────────────────────────────────────────
+    try {
+      const { getNotableWorksDetailed } = await import('./notableWorks.ts');
+      const notableWorks = await getNotableWorksDetailed(author.name);
+      if (notableWorks.length > 0) {
+        const notableUris = notableWorks.map((w: { uri: string; title: string }) => w.uri);
+        const notableTitles = notableWorks.map((w: { uri: string; title: string }) => w.title.toLowerCase());
+
+        // Reset all to false first, then mark the notable ones
+        await sql`UPDATE "Book" SET "isNotable" = false WHERE "authorId" = ${authorId}`.catch(() => {});
+        await sql`
+          UPDATE "Book"
+          SET "isNotable" = true
+          WHERE "authorId" = ${authorId}
+            AND (
+              "inventaireUri" = ANY(${notableUris})
+              OR LOWER(title) = ANY(${notableTitles})
+            )
+        `.catch(() => {});
+
+        console.log(`[Inventaire] Marked notable works for author ${author.name} (${notableUris.length} P800 candidates)`);
+      }
+    } catch (notableErr) {
+      console.error(`[Inventaire] Failed to mark notable works:`, notableErr);
+    }
   } catch (e) {
     console.error(`[Inventaire] Author discovery error:`, e);
+  } finally {
+    // Always ensure the isEnriching flag is reset when done
+    await sql`UPDATE "Author" SET "isEnriching" = false WHERE id = ${authorId}`.catch(() => {});
   }
 };
 

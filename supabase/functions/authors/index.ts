@@ -8,12 +8,69 @@ import { handleCors, json, error } from '../_shared/cors.ts';
 import { sql } from '../_shared/db.ts';
 import { getAuthUser, requireAuth } from '../_shared/auth.ts';
 import { formatAuthor, formatBook } from '../_shared/formatters.ts';
-import {
-  enrichAuthorWithInventaire,
-  enrichWorkMetadata,
-} from '../_shared/inventaire.ts';
-import { getNotableWorksDetailed } from '../_shared/notableWorks.ts';
-import { enrichBookWithInventaire } from '../_shared/bookEnrichment.ts';
+import { enrichAuthorWithInventaire, discoverAuthorWorks, compareAuthorNames } from '../_shared/inventaire.ts';
+import { searchGoogleBooks } from '../_shared/googlebooks.ts';
+import { selectBestGoogleBookRichMetadataMatch } from '../_shared/googlebooks.match.ts';
+import { waitUntil } from '../_shared/waitUntil.ts';
+
+async function getAuthorDetails(id: number, userId: string | null) {
+  return await sql`
+    WITH author_detail AS (
+      SELECT id, nationality FROM "Author" WHERE id = ${id} LIMIT 1
+    ),
+    laureate_scores AS (
+      SELECT l2."authorId", COUNT(*)*8 as score
+      FROM "Laureate" l1
+      JOIN "Laureate" l2 ON l1."prizeId" = l2."prizeId"
+      WHERE l1."authorId" = (SELECT id FROM author_detail)
+      GROUP BY l2."authorId"
+    ),
+    genre_scores AS (
+      SELECT b2."authorId", COUNT(*)*5 as score
+      FROM "Book" b1
+      JOIN "Book" b2 ON b1.genre = b2.genre
+      WHERE b1."authorId" = (SELECT id FROM author_detail)
+        AND b1.genre IS NOT NULL AND b1.genre != '' AND b1.genre != 'Unknown'
+      GROUP BY b2."authorId"
+    ),
+    follower_scores AS (
+      SELECT ua2."authorId", COUNT(*)*4 as score
+      FROM "UserAuthor" ua1
+      JOIN "UserAuthor" ua2 ON ua1."userId" = ua2."userId"
+      WHERE ua1."authorId" = (SELECT id FROM author_detail)
+      GROUP BY ua2."authorId"
+    ),
+    combined_scores AS (
+      SELECT author_id, SUM(score) as score FROM (
+        SELECT "authorId" as author_id, score FROM laureate_scores
+        UNION ALL
+        SELECT "authorId" as author_id, score FROM genre_scores
+        UNION ALL
+        SELECT "authorId" as author_id, score FROM follower_scores
+      ) t
+      GROUP BY author_id
+    )
+    SELECT ad.*,
+      COALESCE((SELECT json_agg(json_build_object('userId', ua."userId", 'authorId', ua."authorId", 'addedAt', ua."addedAt")) FROM "UserAuthor" ua WHERE ua."authorId" = ad.id AND ua."userId" = ${userId}::uuid), '[]'::json) as users,
+      json_build_object(
+        'quotes', (SELECT COUNT(*) FROM "Quote" q WHERE q."authorId" = ad.id)::int,
+        'followers', (SELECT COUNT(*) FROM "UserAuthor" ua WHERE ua."authorId" = ad.id)::int
+      ) as "_count",
+      COALESCE((
+        SELECT json_agg(sa_res) FROM (
+          SELECT S.id, S.name, S.image, S."inventaireUri", S.description, S.nationality,
+                 (COALESCE(cs.score, 0) + (CASE WHEN S.nationality IS NOT NULL AND ad.nationality IS NOT NULL AND S.nationality = ad.nationality THEN 3 ELSE 0 END))::int as score
+          FROM "Author" S
+          LEFT JOIN combined_scores cs ON cs.author_id = S.id
+          WHERE S.id != ad.id
+          ORDER BY score DESC, S.name ASC
+          LIMIT 10
+        ) sa_res
+      ), '[]'::json) as "similarAuthors"
+    FROM "Author" ad
+    WHERE ad.id = ${id} LIMIT 1
+  `;
+}
 
 serve(async (req: Request) => {
   const corsResp = handleCors(req);
@@ -46,6 +103,7 @@ serve(async (req: Request) => {
     // GET /authors/by-name/:name
     if (req.method === 'GET' && parts[0] === 'by-name' && parts[1]) {
       const name = decodeURIComponent(parts[1]);
+      const inventaireUri = url.searchParams.get('inventaireUri');
       
       // ✅ CORRECTION: Exiger authentification pour la création d'auteur
       const authUser = await requireAuth(req);
@@ -56,65 +114,106 @@ serve(async (req: Request) => {
         return error('Invalid author name: must be between 2 and 200 characters', 400);
       }
       
-      // ✅ CORRECTION: Recherche insensible à la casse et aux espaces
-      let authorRows = await sql`
-        SELECT a.*,
-          COALESCE((SELECT json_agg(json_build_object('userId', ua."userId", 'authorId', ua."authorId", 'addedAt', ua."addedAt")) FROM "UserAuthor" ua WHERE ua."authorId" = a.id AND ua."userId" = ${userId}::uuid), '[]'::json) as users,
-          json_build_object(
-            'quotes', (SELECT COUNT(*) FROM "Quote" q WHERE q."authorId" = a.id)::int,
-            'followers', (SELECT COUNT(*) FROM "UserAuthor" ua WHERE ua."authorId" = a.id)::int
-          ) as "_count"
-        FROM "Author" a
-        WHERE LOWER(TRIM(a.name)) = LOWER(TRIM(${name}))
-        LIMIT 1
-      `;
+      // ✅ CORRECTION: Recherche insensible à la casse et aux espaces, ou par inventaireUri
+      let authorRows = [];
+      let foundId = null;
+
+      if (inventaireUri) {
+        const rows = await sql`
+          SELECT id FROM "Author"
+          WHERE replace(lower(coalesce("inventaireUri", '')), 'wd:', '') = replace(lower(${inventaireUri}), 'wd:', '')
+          LIMIT 1
+        `;
+        if (rows.length > 0) {
+          foundId = rows[0].id;
+        }
+      }
+
+      if (foundId) {
+        authorRows = await getAuthorDetails(foundId, userId);
+      } else {
+        const nameRows = await sql`
+          SELECT id, "inventaireUri" FROM "Author" WHERE LOWER(TRIM(name)) = LOWER(TRIM(${name})) LIMIT 1
+        `;
+        if (nameRows.length > 0) {
+          const existingUri = nameRows[0].inventaireUri;
+          // Si on n'a pas spécifié d'inventaireUri ou si l'auteur en BD n'a pas d'inventaireUri (auteur saisi manuellement sans lien)
+          if (!inventaireUri || !existingUri) {
+            foundId = nameRows[0].id;
+            if (inventaireUri && !existingUri) {
+              // Si on a un inventaireUri mais que l'auteur en BD n'en a pas encore, on fait l'association
+              await sql`UPDATE "Author" SET "inventaireUri" = ${inventaireUri} WHERE id = ${foundId}`.catch(() => {});
+            }
+            authorRows = await getAuthorDetails(foundId, userId);
+          }
+        }
+      }
 
       if (!authorRows.length) {
         // Activer pg_trgm si nécessaire pour la détection de similarité
         await sql`CREATE EXTENSION IF NOT EXISTS pg_trgm`.catch(() => {});
 
-        // Recherche par similarité pour éviter les doublons
-        const similarAuthors = await sql`
-          SELECT a.*, SIMILARITY(LOWER(a.name), LOWER(${name})) as similarity
-          FROM "Author" a
-          WHERE LOWER(a.name) % LOWER(${name})
-          ORDER BY similarity DESC
-          LIMIT 3
-        `;
-
-        if (similarAuthors.length > 0 && similarAuthors[0].similarity > 0.8) {
-          // Utiliser l'auteur similaire existant si la similarité est élevée
-          const matchedId = similarAuthors[0].id;
-          authorRows = await sql`
-            SELECT a.*,
-              COALESCE((SELECT json_agg(json_build_object('userId', ua."userId", 'authorId', ua."authorId", 'addedAt', ua."addedAt")) FROM "UserAuthor" ua WHERE ua."authorId" = a.id AND ua."userId" = ${userId}::uuid), '[]'::json) as users,
-              json_build_object(
-                'quotes', (SELECT COUNT(*) FROM "Quote" q WHERE q."authorId" = a.id)::int,
-                'followers', (SELECT COUNT(*) FROM "UserAuthor" ua WHERE ua."authorId" = a.id)::int
-              ) as "_count"
-            FROM "Author" a WHERE a.id = ${matchedId} LIMIT 1
+        // Recherche par similarité pour éviter les doublons (uniquement si pas de inventaireUri fourni)
+        let matchedId = null;
+        if (!inventaireUri) {
+          const similarAuthors = await sql`
+            SELECT a.*, SIMILARITY(LOWER(a.name), LOWER(${name})) as similarity
+            FROM "Author" a
+            WHERE LOWER(a.name) % LOWER(${name})
+            ORDER BY similarity DESC
+            LIMIT 3
           `;
+
+          if (similarAuthors.length > 0 && similarAuthors[0].similarity > 0.8) {
+            matchedId = similarAuthors[0].id;
+          }
+        }
+
+        if (matchedId) {
+          // Utiliser l'auteur similaire existant si la similarité est élevée
+          authorRows = await getAuthorDetails(matchedId, userId);
         } else {
-          // Créer un nouvel auteur avec le nom nettoyé
+          // Créer un nouvel auteur avec le nom nettoyé et l'inventaireUri si dispo
           const created = await sql`
-            INSERT INTO "Author" (name) VALUES (${name.trim()}) RETURNING *
+            INSERT INTO "Author" (name, "inventaireUri") VALUES (${name.trim()}, ${inventaireUri || null}) RETURNING *
           `;
           const newAuthorId = created[0].id;
-          await enrichAuthorWithInventaire(newAuthorId);
-          authorRows = await sql`
-            SELECT a.*,
-              COALESCE((SELECT json_agg(json_build_object('userId', ua."userId", 'authorId', ua."authorId", 'addedAt', ua."addedAt")) FROM "UserAuthor" ua WHERE ua."authorId" = a.id AND ua."userId" = ${userId}::uuid), '[]'::json) as users,
-              json_build_object(
-                'quotes', (SELECT COUNT(*) FROM "Quote" q WHERE q."authorId" = a.id)::int,
-                'followers', (SELECT COUNT(*) FROM "UserAuthor" ua WHERE ua."authorId" = a.id)::int
-              ) as "_count"
-            FROM "Author" a WHERE a.id = ${newAuthorId} LIMIT 1
-          `;
+          
+          // Synchronous profile enrichment (fast, skips discovery)
+          const author = await enrichAuthorWithInventaire(newAuthorId, undefined, inventaireUri || undefined, true);
+          
+          // Background discovery (slow)
+          if (author?.inventaireUri) {
+            // Set isEnriching to true in DB before launching background discovery to avoid race conditions
+            await sql`UPDATE "Author" SET "isEnriching" = true WHERE id = ${newAuthorId}`.catch(() => {});
+            waitUntil(discoverAuthorWorks(newAuthorId, author.inventaireUri));
+          }
+          
+          authorRows = await getAuthorDetails(newAuthorId, userId);
         }
       }
 
       if (!authorRows.length) return error('Author not found', 404);
       const a = authorRows[0];
+
+      const SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
+      const lastEnriched = a.lastEnrichedAt ? new Date(a.lastEnrichedAt).getTime() : 0;
+      const needsProfileEnrichment = a.inventaireUri && 
+        (!a.description || a.description.length < 200 || !a.image) &&
+        (Date.now() - lastEnriched > SEVEN_DAYS);
+      const needsDiscovery = a.inventaireUri && !a.lastDiscoveredAt;
+
+      if (needsProfileEnrichment || needsDiscovery) {
+        a.isEnriching = true;
+        console.log(`[authors] Triggering background enrichment/discovery for author ${a.id}`);
+        if (needsProfileEnrichment) {
+          waitUntil(enrichAuthorWithInventaire(a.id));
+        } else {
+          await sql`UPDATE "Author" SET "isEnriching" = true WHERE id = ${a.id}`.catch(() => {});
+          waitUntil(discoverAuthorWorks(a.id, a.inventaireUri));
+        }
+      }
+
       return json(formatAuthor(a, userId));
     }
 
@@ -142,7 +241,15 @@ serve(async (req: Request) => {
       if (books.length <= 1) {
         const authorRows = await sql`SELECT * FROM "Author" WHERE id = ${idParam} LIMIT 1`;
         if (authorRows.length) {
-          await enrichAuthorWithInventaire(authorRows[0].id);
+          // Synchronous profile enrichment (fast, skips discovery)
+          const author = await enrichAuthorWithInventaire(authorRows[0].id, undefined, undefined, true);
+          
+          // Background discovery (slow)
+          if (author?.inventaireUri) {
+            await sql`UPDATE "Author" SET "isEnriching" = true WHERE id = ${authorRows[0].id}`.catch(() => {});
+            waitUntil(discoverAuthorWorks(authorRows[0].id, author.inventaireUri));
+          }
+          
           books = await sql`
             SELECT b.*,
               COALESCE((
@@ -164,117 +271,81 @@ serve(async (req: Request) => {
       return json(books.map((b: any) => formatBook(b)));
     }
 
-    // GET /authors/:id/notable-works
-    if (req.method === 'GET' && idParam && subAction === 'notable-works') {
-      const authorRows = await sql`SELECT * FROM "Author" WHERE id = ${idParam} LIMIT 1`;
+    // GET /authors/:id/external-books
+    if (req.method === 'GET' && idParam && subAction === 'external-books') {
+      const authorRows = await sql`SELECT name FROM "Author" WHERE id = ${idParam} LIMIT 1`;
       if (!authorRows.length) return error('Author not found', 404);
-      const author = authorRows[0];
+      const authorName = authorRows[0].name;
 
-      const notableWorks = await getNotableWorksDetailed(author.name);
-      if (!notableWorks.length) return json([]);
 
-      // 1. Fetch all existing books for this author to avoid N+1 queries
-      const existingBooksRows = await sql`
-        SELECT b.*, row_to_json(a) as author FROM "Book" b
-        LEFT JOIN "Author" a ON a.id = b."authorId"
-        WHERE b."authorId" = ${idParam}
-      `;
-      const existingBooksByUri = new Map(existingBooksRows.map((b: any) => [b.inventaireUri, b]));
-
-      const results = [];
-      const missingWorks = [];
-
-      // 2. Separate existing works from missing works
-      for (const work of notableWorks) {
-        const existing = existingBooksByUri.get(work.uri) || existingBooksRows.find((b: any) => b.title === work.title);
+      try {
+        const googleResults = await searchGoogleBooks(`inauthor:"${authorName}"`, 20, true);
         
-        if (existing) {
-          results.push(formatBook(existing));
-          
-          if (existing.inventaireUri && (!existing.description || existing.description.length < 50 || !existing.cover)) {
-            // @ts-ignore deno
-            if (typeof EdgeRuntime !== 'undefined') {
-              // @ts-ignore deno
-              EdgeRuntime.waitUntil(enrichBookWithInventaire(existing.id));
-            }
-          }
-        } else {
-          missingWorks.push(work);
-        }
-      }
-
-      // 3. Verify missing works on Inventaire.io in parallel
-      if (missingWorks.length > 0) {
-        // Step A: Fetch reverse-claims to check if the work has editions in Inventaire.io
-        // Doing this in parallel avoids hitting Wikipedia or fetching full metadata for non-literary entities.
-        const workEditionChecks = await Promise.all(
-          missingWorks.map(async (work) => {
-            try {
-              const url = `https://inventaire.io/api/entities?action=reverse-claims&property=wdt:P629&value=${encodeURIComponent(work.uri)}`;
-              const res = await fetch(url, {
-                headers: {
-                  'User-Agent': 'QuotexApp/1.0 (contact: support@quotex.app)',
-                },
-              });
-              if (!res.ok) return { work, hasEditions: false };
-              const data = await res.json();
-              const hasEditions = Array.isArray(data.uris) && data.uris.length > 0;
-              return { work, hasEditions };
-            } catch (err) {
-              console.error(`[NotableWorks] Failed checking editions for ${work.uri}`, err);
-              return { work, hasEditions: false };
-            }
-          })
+        // Filter to keep only books where the authorName is the primary/first author
+        const filteredResults = googleResults.filter(book => 
+          Array.isArray(book.authors) && book.authors.length > 0 &&
+          compareAuthorNames(book.authors[0], authorName)
         );
 
-        // Step B: Only enrich works that actually have editions in Inventaire.io
-        const literaryWorks = workEditionChecks.filter(c => c.hasEditions).map(c => c.work);
+        // Try to fetch richer metadata for books missing cover/description by searching their exact title
+        const incompleteBooksToEnrich = filteredResults.filter(b => !b.cover || !b.description);
+        if (incompleteBooksToEnrich.length > 0) {
+          const enrichPromises = incompleteBooksToEnrich.slice(0, 8).map(async (book) => {
+            try {
+              const exactTitleQuery = `"${book.title}"`;
+              const titleResults = await searchGoogleBooks(exactTitleQuery, 8, false);
 
-        // Print rejected non-literary works to log
-        workEditionChecks.forEach(c => {
-          if (!c.hasEditions) {
-            console.log(`[NotableWorks] Rejected non-literary/empty work (no editions on Inventaire): ${c.work.title}`);
-          }
-        });
+              const bestMatch = selectBestGoogleBookRichMetadataMatch(titleResults, book.title, authorName);
 
-        if (literaryWorks.length > 0) {
-          const enrichedWorks = await Promise.all(
-            literaryWorks.map(async (work) => {
-              try {
-                const metadata = await enrichWorkMetadata(work.uri);
-                return { work, metadata };
-              } catch (err) {
-                console.error(`[NotableWorks] Error enriching ${work.uri}`, err);
-                return { work, metadata: null };
+              if (bestMatch) {
+                // Merge all missing fields from the richer entry
+                if (!book.cover && bestMatch.cover) {
+                  book.cover = bestMatch.cover;
+                  book.image = bestMatch.cover;
+                }
+                if (!book.description && bestMatch.description) {
+                  book.description = bestMatch.description;
+                }
+                if ((!book.pages || book.pages === 0) && bestMatch.pages) {
+                  book.pages = bestMatch.pages;
+                }
+                if (!book.isbn && bestMatch.isbn) {
+                  book.isbn = bestMatch.isbn;
+                }
+                if ((!book.year || book.year === 0) && bestMatch.year) {
+                  book.year = bestMatch.year;
+                }
+                 if (bestMatch.title && bestMatch.title !== book.title) {
+                  book.title = bestMatch.title;
+                  book.label = bestMatch.label || bestMatch.title;
+                }
+                console.log(`[authors] Enriched "${book.title}" with richer Google Books entry (cover: ${!!book.cover}, desc: ${!!book.description})`);
               }
-            })
-          );
-
-          // 4. Insert successfully verified works
-          for (const { work, metadata } of enrichedWorks) {
-            if (!metadata) continue;
-
-            const newBookRows = await sql`
-              INSERT INTO "Book" (title, "authorId", "inventaireUri", genre, description, cover, year, pages)
-              VALUES (
-                ${metadata.title || work.title}, 
-                ${idParam}, 
-                ${work.uri}, 
-                ${metadata.genre || ''}, 
-                ${metadata.description || ''}, 
-                ${metadata.image || null}, 
-                ${metadata.year || 0}, 
-                ${metadata.pages || 0}
-              )
-              RETURNING *, (SELECT row_to_json(a) FROM "Author" a WHERE a.id = ${idParam}) as author
-            `;
-            
-            results.push(formatBook(newBookRows[0]));
-          }
+            } catch (err) {
+              console.warn(`[authors] Metadata enrichment failed for "${book.title}":`, err);
+            }
+          });
+          await Promise.all(enrichPromises);
         }
-      }
 
-      return json(results);
+        return json(filteredResults);
+      } catch (e: any) {
+        console.error('[authors] Failed to fetch external books from Google Books:', e);
+        return error(e.message || 'Failed to fetch from Google Books', 502);
+      }
+    }
+
+    // GET /authors/:id/notable-works
+    // Returns books marked isNotable=true in DB (set during author enrichment).
+    // Fast SQL-only query — no live calls to Wikidata or Inventaire.
+    if (req.method === 'GET' && idParam && subAction === 'notable-works') {
+      const notableBooks = await sql`
+        SELECT b.*, row_to_json(a) as author FROM "Book" b
+        LEFT JOIN "Author" a ON a.id = b."authorId"
+        WHERE b."authorId" = ${idParam} AND b."isNotable" = true AND b."isVerified" = true
+        ORDER BY b.year ASC
+      `;
+      return json(notableBooks.map((b: Record<string, unknown>) => formatBook(b)));
     }
 
     // POST /authors/:id/enrich
@@ -286,15 +357,7 @@ serve(async (req: Request) => {
       
       let finalAuthor = null;
       if (updatedAuthor) {
-        const enrichedRows = await sql`
-          SELECT a.*,
-            COALESCE((SELECT json_agg(json_build_object('userId', ua."userId", 'authorId', ua."authorId", 'addedAt', ua."addedAt")) FROM "UserAuthor" ua WHERE ua."authorId" = a.id AND ua."userId" = ${userId}::uuid), '[]'::json) as users,
-            json_build_object(
-              'quotes', (SELECT COUNT(*) FROM "Quote" q WHERE q."authorId" = a.id)::int,
-              'followers', (SELECT COUNT(*) FROM "UserAuthor" ua WHERE ua."authorId" = a.id)::int
-            ) as "_count"
-          FROM "Author" a WHERE a.id = ${idParam} LIMIT 1
-        `;
+        const enrichedRows = await getAuthorDetails(idParam, userId);
         if (enrichedRows.length) {
           finalAuthor = enrichedRows[0];
         }
@@ -336,25 +399,25 @@ serve(async (req: Request) => {
 
     // GET /authors/:id
     if (req.method === 'GET' && idParam && !subAction) {
-      const authorRows = await sql`
-        SELECT a.*,
-          COALESCE((SELECT json_agg(json_build_object('userId', ua."userId", 'authorId', ua."authorId", 'addedAt', ua."addedAt")) FROM "UserAuthor" ua WHERE ua."authorId" = a.id AND ua."userId" = ${userId}::uuid), '[]'::json) as users,
-          json_build_object(
-            'quotes', (SELECT COUNT(*) FROM "Quote" q WHERE q."authorId" = a.id)::int,
-            'followers', (SELECT COUNT(*) FROM "UserAuthor" ua WHERE ua."authorId" = a.id)::int
-          ) as "_count"
-        FROM "Author" a WHERE a.id = ${idParam} LIMIT 1
-      `;
+      const authorRows = await getAuthorDetails(idParam, userId);
       if (!authorRows.length) return error('Author not found', 404);
       const author = authorRows[0];
 
-      // Trigger background enrichment if data is sparse
-      if (author.inventaireUri && (!author.description || !author.image)) {
-        // @ts-ignore deno
-        if (typeof EdgeRuntime !== 'undefined') {
-          console.log(`[authors] Triggering background enrichment for author ${idParam}`);
-          // @ts-ignore deno
-          EdgeRuntime.waitUntil(enrichAuthorWithInventaire(idParam));
+      const SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
+      const lastEnriched = author.lastEnrichedAt ? new Date(author.lastEnrichedAt).getTime() : 0;
+      const needsProfileEnrichment = author.inventaireUri && 
+        (!author.description || author.description.length < 200 || !author.image) &&
+        (Date.now() - lastEnriched > SEVEN_DAYS);
+      const needsDiscovery = author.inventaireUri && !author.lastDiscoveredAt;
+
+      if (needsProfileEnrichment || needsDiscovery) {
+        author.isEnriching = true;
+        console.log(`[authors] Triggering background enrichment/discovery for author ${idParam}`);
+        if (needsProfileEnrichment) {
+          waitUntil(enrichAuthorWithInventaire(idParam));
+        } else {
+          await sql`UPDATE "Author" SET "isEnriching" = true WHERE id = ${idParam}`.catch(() => {});
+          waitUntil(discoverAuthorWorks(idParam, author.inventaireUri));
         }
       }
 
@@ -362,8 +425,8 @@ serve(async (req: Request) => {
     }
 
     return error('Not found', 404);
-  } catch (e) {
-    console.error('[authors]', e);
-    return error('Internal server error');
+  } catch (e: any) {
+    console.error('[authors] TOP-LEVEL CRASH:', e);
+    return error(JSON.stringify({ error: e.message, stack: e.stack }), 500);
   }
 });

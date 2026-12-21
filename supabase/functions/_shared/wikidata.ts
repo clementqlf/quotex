@@ -5,21 +5,73 @@ export interface WikidataWork {
     date?: string;
     openLibraryId?: string;
     genres?: string;
+    cover?: string;
 }
 
-/**
- * Searches for an author's Wikidata QID by name.
- */
-export const searchAuthorQid = async (authorName: string): Promise<string | null> => {
+export interface WikidataSearchResult {
+    id: string;
+    label: string;
+}
+
+export interface SPARQLBinding {
+    [key: string]: {
+        type?: string;
+        value?: string;
+    } | undefined;
+}
+
+export interface WikidataLaureate {
+    year: number | null;
+    authorQid: string | undefined;
+    authorName: string | undefined;
+    workQid: string | undefined;
+    workTitle: string | undefined;
+}
+
+export async function wikidataFetch(url: string, options: RequestInit = {}, timeoutMs = 15000): Promise<Response> {
+    const headers = {
+        'User-Agent': 'QuotexApp/1.0 (contact: support@quotex.app)',
+        'Accept': 'application/json',
+        ...(options.headers || {})
+    };
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+        const res = await fetch(url, {
+            ...options,
+            headers,
+            signal: controller.signal
+        });
+
+        if (!res.ok) {
+            const body = await res.text().catch(() => '');
+            throw new Error(`Wikidata request failed with status ${res.status}: ${body.substring(0, 200)}`);
+        }
+
+        const contentType = res.headers.get('content-type') || '';
+        if (contentType && !contentType.includes('json') && !contentType.includes('javascript')) {
+            const body = await res.text().catch(() => '');
+            throw new Error(`Wikidata request failed: non-JSON response returned with content-type "${contentType}": ${body.substring(0, 200)}`);
+        }
+
+        return res;
+    } finally {
+        clearTimeout(timeoutId);
+    }
+}
+
+export const searchAuthorQid = async (authorName: string): Promise<WikidataSearchResult | null> => {
     try {
         const url = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(authorName)}&language=fr&format=json&origin=*&type=item`;
-        const res = await fetch(url, {
-            headers: { 'User-Agent': 'QuotexApp/1.0 (contact: support@quotex.app)' }
-        });
-        if (!res.ok) return null;
+        const res = await wikidataFetch(url);
         const data = await res.json();
         if (data.search && data.search.length > 0) {
-            return data.search[0].id;
+            return {
+                id: data.search[0].id,
+                label: data.search[0].label || data.search[0].display?.label?.value || ''
+            };
         }
         return null;
     } catch (e) {
@@ -61,30 +113,26 @@ export const getAuthorWorks = async (qid: string): Promise<WikidataWork[]> => {
         }
         ORDER BY ?title
         `;
-        const url = `https://query.wikidata.org/sparql?query=${encodeURIComponent(sparql)}&format=json`;
+        const url = `https://query-next.wikidata.org/sparql?query=${encodeURIComponent(sparql)}&format=json`;
 
         console.log(`[Wikidata] Fetching works for QID: ${qid}`);
-        const res = await fetch(url, {
+        const res = await wikidataFetch(url, {
             headers: {
-                'User-Agent': 'QuotexApp/1.0 (contact: support@quotex.app)',
                 'Accept': 'application/sparql-results+json'
             }
-        });
+        }, 25000);
 
-        if (!res.ok) {
-            console.error(`[Wikidata] Query failed: ${res.status} ${res.statusText}`);
-            return [];
-        }
         const data = await res.json();
-        const results = data.results.bindings;
+        const results = data.results?.bindings || [];
         console.log(`[Wikidata] Found ${results.length} works for QID: ${qid}`);
 
-        return results.map((b: any) => ({
-            qid: b.oeuvre.value.split('/').pop() || '',
+        return results.map((b: SPARQLBinding) => ({
+            qid: b.oeuvre?.value?.split('/').pop() || '',
             title: b.title?.value || 'Sans titre',
             date: b.pubDate?.value,
             openLibraryId: b.openLibraryID?.value,
-            genres: b.genres?.value
+            genres: b.genres?.value,
+            cover: b.cover?.value || undefined
         }));
     } catch (e) {
         console.error(`[Wikidata] Error fetching works for ${qid}:`, e);
@@ -103,18 +151,16 @@ export const getAuthorNationality = async (qid: string): Promise<string | null> 
           FILTER(LANG(?countryLabel) = "fr")
         }
         `;
-        const url = `https://query.wikidata.org/sparql?query=${encodeURIComponent(sparql)}&format=json`;
+        const url = `https://query-next.wikidata.org/sparql?query=${encodeURIComponent(sparql)}&format=json`;
 
-        const res = await fetch(url, {
+        const res = await wikidataFetch(url, {
             headers: {
-                'User-Agent': 'QuotexApp/1.0 (contact: support@quotex.app)',
                 'Accept': 'application/sparql-results+json'
             }
-        });
+        }, 25000);
 
-        if (!res.ok) return null;
         const data = await res.json();
-        return data.results.bindings[0]?.nationalities?.value || null;
+        return data.results?.bindings?.[0]?.nationalities?.value || null;
     } catch (e) {
         console.error(`[Wikidata] Error fetching nationality for ${qid}:`, e);
         return null;
@@ -124,7 +170,7 @@ export const getAuthorNationality = async (qid: string): Promise<string | null> 
 /**
  * Fetches laureates for a given prize QID.
  */
-export const getPrizeLaureates = async (prizeQid: string): Promise<any[]> => {
+export const getPrizeLaureates = async (prizeQid: string): Promise<WikidataLaureate[]> => {
     try {
         const sparql = `
         SELECT DISTINCT ?year ?laureate ?laureateLabel ?work ?workLabel WHERE {
@@ -137,23 +183,22 @@ export const getPrizeLaureates = async (prizeQid: string): Promise<any[]> => {
           SERVICE wikibase:label { bd:serviceParam wikibase:language "fr,en". }
         } ORDER BY DESC(?year)
         `;
-        const url = `https://query.wikidata.org/sparql?query=${encodeURIComponent(sparql)}&format=json`;
+        const url = `https://query-next.wikidata.org/sparql?query=${encodeURIComponent(sparql)}&format=json`;
 
         console.log(`[Wikidata] Fetching laureates for prize: ${prizeQid}`);
-        const res = await fetch(url, {
+        const res = await wikidataFetch(url, {
             headers: {
-                'User-Agent': 'QuotexApp/1.0 (contact: support@quotex.app)',
                 'Accept': 'application/sparql-results+json'
             }
-        });
+        }, 25000);
 
-        if (!res.ok) return [];
         const data = await res.json();
-        return data.results.bindings.map((b: any) => ({
+        const bindings = data.results?.bindings || [];
+        return bindings.map((b: SPARQLBinding) => ({
             year: b.year?.value ? parseInt(b.year.value) : null,
-            authorQid: b.laureate?.value.split('/').pop(),
+            authorQid: b.laureate?.value?.split('/').pop(),
             authorName: b.laureateLabel?.value,
-            workQid: b.work?.value.split('/').pop(),
+            workQid: b.work?.value?.split('/').pop(),
             workTitle: b.workLabel?.value,
         }));
     } catch (e) {
@@ -161,3 +206,58 @@ export const getPrizeLaureates = async (prizeQid: string): Promise<any[]> => {
         return [];
     }
 };
+
+/**
+ * Filters a list of Wikidata QIDs to keep only those that represent authors/writers.
+ */
+export const filterWikidataAuthors = async (qids: string[]): Promise<Set<string>> => {
+    if (qids.length === 0) return new Set();
+
+    // Clean and validate QIDs (must match Q\d+)
+    const cleanQids = qids
+        .map(id => id.startsWith('wd:') ? id.substring(3) : id)
+        .filter(id => /^Q\d+$/.test(id));
+
+    if (cleanQids.length === 0) return new Set();
+
+    try {
+        const sparql = `
+        SELECT DISTINCT ?author WHERE {
+          VALUES ?author { ${cleanQids.map(id => `wd:${id}`).join(' ')} }
+          {
+            ?work wdt:P50 ?author .
+            ?work wdt:P31/wdt:P279* ?type .
+            FILTER(?type IN (wd:Q571, wd:Q7725634, wd:Q47461344))
+          } UNION {
+            ?author wdt:P800 ?work .
+            ?work wdt:P31/wdt:P279* ?type .
+            FILTER(?type IN (wd:Q571, wd:Q7725634, wd:Q47461344))
+          } UNION {
+            ?author wdt:P106/wdt:P279* wd:Q36180 .
+          }
+        }
+        `;
+        const url = `https://query-next.wikidata.org/sparql?query=${encodeURIComponent(sparql)}&format=json`;
+
+        const res = await wikidataFetch(url, {
+            headers: {
+                'Accept': 'application/sparql-results+json'
+            }
+        }, 25000);
+
+        const data = await res.json();
+        const bindings = data.results?.bindings || [];
+        const validQids = new Set<string>();
+        for (const b of bindings) {
+            const uri = b.author?.value || '';
+            const qid = uri.split('/').pop();
+            if (qid) validQids.add(qid);
+        }
+        return validQids;
+    } catch (e) {
+        console.error('[Wikidata] Error filtering authors via SPARQL:', e);
+        // Fallback on error to avoid false negatives
+        return new Set(cleanQids);
+    }
+};
+

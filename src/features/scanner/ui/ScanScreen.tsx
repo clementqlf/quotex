@@ -1,24 +1,18 @@
+import { AppText, Button, CircleButton, IconButton, LoadingOverlay, QuotexLogo } from '@/src/shared/ui';
 import { useAppTour } from '@/src/features/app-tour';
 import { InteractiveTooltip } from '@/src/shared/ui/modals/InteractiveTooltip';
-import { useRouter, usePathname } from 'expo-router';
-import { BookOpen, Image as ImageIcon, RefreshCw, ScanLine, Settings, Sparkles, User } from 'lucide-react-native';
+import { useSinglePress } from '@/src/shared/lib/pressUtils';
+import { usePathname } from 'expo-router'; import { useRouter } from '@/src/shared/navigation/useRouter';
+import { Image as ImageIcon, RefreshCw, ScanLine, Settings, Sparkles, User } from 'lucide-react-native';
 import React, { useEffect, useMemo } from 'react';
+import { ThemeColors, tokens } from '@/src/shared/theme';
 import {
-  ActivityIndicator,
   Alert,
   Modal,
   StyleSheet,
-  Text,
-  TouchableOpacity,
   View,
 } from 'react-native';
-import Animated, {
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming
-} from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import Svg, { Defs, Mask, Rect } from 'react-native-svg';
 import { Camera, CameraDevice, CameraDeviceFormat, CodeScanner, PhotoFile } from 'react-native-vision-camera';
 
 import { useAuth } from '@/src/app/providers/AuthContext';
@@ -27,32 +21,19 @@ import { useTheme } from '@/src/app/providers/ThemeContext';
 import { useQuote } from '@/src/entities/quote/providers/QuoteProvider';
 import { ITabController, useScanController } from '@/src/features/scanner/model/useScanController';
 import { PlatformServices } from '@/src/shared/platform';
-import { ThemeColors } from '@/src/shared/theme';
 
 import { useLiveOCR } from '@/src/features/scanner/model/useLiveOCR';
 import AnimatedISBNPopup from '@/src/features/scanner/ui/AnimatedISBNPopup';
-import ScanFrameOverlay from '@/src/features/scanner/ui/ScanFrameOverlay';
+import ScanViewport from '@/src/features/scanner/ui/ScanViewport';
 import ScanWorkflow from '@/src/features/scanner/ui/ScanWorkflow';
-
-// Removed CopilotTouchable
 
 import ScanPreviewModal from '@/src/shared/ui/modals/ScanPreviewModal';
 import { getAuthorName, getBookTitle } from '@/src/shared/lib/dataHelpers';
-import QuotexLogo from '@/src/shared/ui/QuotexLogo';
 
-interface CameraContainerProps {
-  device: CameraDevice | null;
-  cameraRef: React.RefObject<Camera | null>;
-  codeScanner: CodeScanner;
-  showIsbnPopup: boolean;
-  isSearchingIsbn: boolean;
-  isLoading: boolean;
-  photo: PhotoFile | null;
-  isFocused: boolean;
-  onTextDetectedChange: (detected: boolean) => void;
-  format?: CameraDeviceFormat | null;
-}
+// Debug flag
+const DEBUG_SCAN_AREA = false;
 
+// CameraContainer must be defined before it's used
 const CameraContainer = React.memo(({
   device,
   cameraRef,
@@ -64,7 +45,18 @@ const CameraContainer = React.memo(({
   isFocused,
   onTextDetectedChange,
   format,
-}: CameraContainerProps) => {
+}: {
+  device: CameraDevice | null;
+  cameraRef: React.RefObject<Camera | null>;
+  codeScanner: CodeScanner;
+  showIsbnPopup: boolean;
+  isSearchingIsbn: boolean;
+  isLoading: boolean;
+  photo: PhotoFile | null;
+  isFocused: boolean;
+  onTextDetectedChange: (detected: boolean) => void;
+  format?: CameraDeviceFormat | null;
+}) => {
   const { frameProcessor } = useLiveOCR({
     cameraRef,
     isFocused,
@@ -104,9 +96,6 @@ const CameraContainer = React.memo(({
 
 CameraContainer.displayName = 'CameraContainer';
 
-// Debug flag
-const DEBUG_SCAN_AREA = false;
-
 export default function ScanScreen() {
   const { colors } = useTheme();
   const { user: currentUser } = useAuth();
@@ -125,8 +114,17 @@ export default function ScanScreen() {
     setPage?.(0);
   }, [setPage, setTabIndex]);
 
+  const handleSettingsPress = useSinglePress(() => router.navigate('/settings'), 500, [router]);
+
+  const handleProfilePress = useSinglePress(() => {
+    if (currentUser?.username) {
+      router.navigate({ pathname: '/user-profile', params: { username: currentUser.username } });
+    } else {
+      router.navigate('/user-profile');
+    }
+  }, 500, [router, currentUser?.username]);
+
   // ========== SCAN CONTROLLER ==========
-  // Gère toute la logique de scan via un hook centralisé
   const [containerSize, setContainerSize] = React.useState({ width: 0, height: 0 });
   const [scanAreaY, setScanAreaY] = React.useState(0);
   const [scanFrameLayout, setScanFrameLayout] = React.useState<{
@@ -136,7 +134,6 @@ export default function ScanScreen() {
     height: number;
   } | null>(null);
 
-  // Injection de dépendances pour respecter la Clean Architecture
   const tabController: ITabController = useMemo(() => ({
     setTabIndex,
     setSwipeEnabled,
@@ -153,14 +150,11 @@ export default function ScanScreen() {
   });
 
   const {
-    // Camera state
     hasPermission,
     device,
     format,
     cameraRef,
     requestPermission,
-    
-    // Scan state
     photo,
     ocrElements,
     ocrBlocks,
@@ -168,28 +162,18 @@ export default function ScanScreen() {
     isFromGallery,
     isLoading,
     isPickerActive,
-    
-    // ISBN state
     showIsbnPopup,
     isbnBookData,
     isSearchingIsbn,
     handleIsbnPopupPress,
     handleIsbnPopupDismiss,
-    
-    // Random quote state
     randomQuote,
     showRandomQuoteModal,
     setShowRandomQuoteModal,
     handleRandomQuotePress,
-    
-    // OCR Live state
     isTextDetectedLive,
     handleTextDetectedChange,
-    
-    // Code scanner
     codeScanner,
-    
-    // Actions
     handleTakePhoto,
     handleResetCapture,
     handlePickImage,
@@ -198,21 +182,9 @@ export default function ScanScreen() {
     cleanup,
   } = scanController;
 
-  // ========== ANIMATIONS ==========
-  const fadeAnim = useSharedValue(1);
-
-  React.useEffect(() => {
-    fadeAnim.value = withTiming(isTextDetectedLive ? 0 : 1, { duration: 400 });
-  }, [isTextDetectedLive, fadeAnim]);
-
-  const fadeStyle = useAnimatedStyle(() => ({
-    opacity: fadeAnim.value,
-  }));
-
 
 
   // ========== EFFETS ==========
-  // Cleanup au unmount
   useEffect(() => {
     return () => {
       console.log('[ScanScreen] Unmounting component, releasing locks and cleaning up.');
@@ -220,14 +192,12 @@ export default function ScanScreen() {
     };
   }, [cleanup]);
 
-  // Permission check
   useEffect(() => {
     if (!hasPermission) {
       requestPermission();
     }
   }, [hasPermission, requestPermission]);
 
-  // Tab index sync
   useEffect(() => {
     if (isFocused) {
       setTabIndex(1);
@@ -236,21 +206,20 @@ export default function ScanScreen() {
     }
   }, [isFocused, setTabIndex]);
 
-  // Swipe enabled sync
   useEffect(() => {
     setSwipeEnabled(!(photo && ocrElements));
   }, [photo, ocrElements, setSwipeEnabled]);
 
-
-
-  // ========== RENDER ==========
   if (!hasPermission) {
     return (
       <SafeAreaView edges={['top', 'left', 'right']} style={styles.container}>
-        <Text style={styles.permissionText}>{"Quotex a besoin de l'accès à la caméra."}</Text>
-        <TouchableOpacity style={styles.permissionButton} onPress={requestPermission}>
-          <Text style={styles.permissionButtonText}>Autoriser</Text>
-        </TouchableOpacity>
+        <AppText style={styles.permissionText}>{"Quotex a besoin de l'accès à la caméra."}</AppText>
+        <Button
+          title="Autoriser"
+          variant="primary"
+          onPress={requestPermission}
+          style={styles.permissionButton}
+        />
       </SafeAreaView>
     );
   }
@@ -266,56 +235,43 @@ export default function ScanScreen() {
     >
       {!photo && (
         <View style={styles.header}>
-          <TouchableOpacity
+          <IconButton
+            icon={<Settings size={22} color={colors.text} />}
+            variant="ghost"
+            size="md"
+            onPress={handleSettingsPress}
             style={styles.headerButtonLeft}
-            onPress={() => router.push('/settings')}
-            accessible={true}
             accessibilityLabel="Paramètres"
-            accessibilityRole="button"
             testID="settings-button"
-          >
-            <Settings size={24} color="#E5E7EB" />
-          </TouchableOpacity>
+          />
 
-          {/* Bouton de debug temporaire pour réinitialiser l'onboarding */}
           {__DEV__ && (
-            <TouchableOpacity
-              style={[styles.headerButtonLeft, { left: 70 }]}
+            <IconButton
+              icon={<RefreshCw size={22} color={colors.warning} />}
+              variant="ghost"
+              size="md"
               onPress={async () => {
                 await resetTour();
                 Alert.alert('Debug', 'Onboarding réinitialisé ! Relancez l\'application pour voir le tour.');
               }}
-              accessible={true}
+              style={[styles.headerButtonLeft, { left: 74 }]}
               accessibilityLabel="Réinitialiser le tutoriel"
-              accessibilityRole="button"
-            >
-              <RefreshCw size={22} color="#EF4444" />
-            </TouchableOpacity>
+            />
           )}
 
           <View style={styles.logoContainer}>
-            <QuotexLogo width={320} height={120} color="#FFFFFF" style={styles.logoImage} />
+            <QuotexLogo width={320} height={120} color={colors.text || '#FFFFFF'} style={styles.logoImage} />
           </View>
 
-          <TouchableOpacity
+          <IconButton
+            icon={<User size={22} color={colors.text} />}
+            variant="ghost"
+            size="md"
+            onPress={handleProfilePress}
             style={styles.headerButtonRight}
-            onPress={() => {
-              if (currentUser?.username) {
-                router.push({
-                  pathname: '/user-profile',
-                  params: { username: currentUser.username }
-                });
-              } else {
-                router.push('/user-profile');
-              }
-            }}
-            accessible={true}
             accessibilityLabel="Profil utilisateur"
-            accessibilityRole="button"
             testID="profile-button"
-          >
-            <User size={24} color="#E5E7EB" />
-          </TouchableOpacity>
+          />
         </View>
       )}
 
@@ -359,86 +315,30 @@ export default function ScanScreen() {
         )}
       </Modal>
 
-      {isLoading && (
-        <View style={styles.loadingOverlay}>
-          <ActivityIndicator size="large" color={colors.primary} />
-        </View>
-      )}
+      <LoadingOverlay visible={isLoading} />
 
       {!photo && (
         <>
-          <View
-            style={styles.scanArea}
-            onLayout={(event) => {
-              const { y } = event.nativeEvent.layout;
-              setScanAreaY(y);
-            }}
-          >
-            <View
-              style={styles.scanFrame}
-              onLayout={(event) => {
-                const { x, y, width, height } = event.nativeEvent.layout;
-                setScanFrameLayout({ x, y, width, height });
-              }}
-            >
-              {/* Animation des coins vers cadre complet */}
-              <ScanFrameOverlay
-                isTextDetectedLive={isTextDetectedLive}
-                scanFrameLayout={scanFrameLayout}
-                colors={colors}
-              />
+          <ScanViewport
+            containerSize={containerSize}
+            isTextDetectedLive={isTextDetectedLive}
+            colors={colors}
+            maskColor={colors.backdrop}
+            onScanAreaYChange={setScanAreaY}
+            onScanFrameLayoutChange={setScanFrameLayout}
+            instructionText={
+              isLoading ? (
+                'Analyse en cours...'
+              ) : !device ? (
+                'Caméra indisponible.\nImportez une image de la galerie.'
+              ) : (
+                <>
+                  Placez une <AppText style={styles.italicText}>citation</AppText> ou un <AppText style={styles.italicText}>code-barre</AppText> dans le cadre
+                </>
+              )
+            }
+          />
 
-              <View style={styles.content}>
-                <Animated.View
-                  style={[styles.fadeContainer, fadeStyle]}
-                  pointerEvents="none"
-                >
-                  <View style={styles.iconShadowWrapper}>
-                    <BookOpen size={48} color="#FFFFFF" />
-                  </View>
-                  <Text style={styles.instructionTextShadow}>
-                    {isLoading
-                      ? 'Analyse en cours...'
-                      : !device
-                      ? 'Caméra indisponible.\nImportez une image de la galerie.'
-                      : 'Placez une citation ou un code-barre dans le cadre'}
-                  </Text>
-                </Animated.View>
-              </View>
-            </View>
-          </View>
-
-          {scanFrameLayout && containerSize.width > 0 && (
-            <Svg
-              width={containerSize.width}
-              height={containerSize.height}
-              style={styles.darkOverlay}
-              viewBox={`0 0 ${containerSize.width} ${containerSize.height}`}
-            >
-              <Defs>
-                <Mask id="scanMask">
-                  <Rect width={containerSize.width} height={containerSize.height} fill="white" />
-                  <Rect
-                    x={scanFrameLayout.x}
-                    y={scanAreaY + scanFrameLayout.y}
-                    width={scanFrameLayout.width}
-                    height={scanFrameLayout.height}
-                    rx="24"
-                    ry="24"
-                    fill="black"
-                  />
-                </Mask>
-              </Defs>
-              <Rect
-                width={containerSize.width}
-                height={containerSize.height}
-                fill={colors.backdrop}
-                mask="url(#scanMask)"
-              />
-            </Svg>
-          )}
-
-          {/* Debugging Barcode Scan Area Outline */}
           {DEBUG_SCAN_AREA && scanFrameLayout && (
             <View
               style={{
@@ -457,7 +357,6 @@ export default function ScanScreen() {
             />
           )}
 
-          {/* ISBN Popup */}
           {showIsbnPopup && isbnBookData && (
             <AnimatedISBNPopup
               bookData={isbnBookData}
@@ -466,7 +365,6 @@ export default function ScanScreen() {
             />
           )}
 
-          {/* Random Quote Preview Modal */}
           {showRandomQuoteModal && randomQuote && (
             <ScanPreviewModal
               visible={showRandomQuoteModal}
@@ -475,14 +373,9 @@ export default function ScanScreen() {
               onConfirm={async (text, book, author) => {
                 try {
                   console.log('[ScanScreen] onConfirm called for random quote');
-
-                  // Fire and forget the save operation. The hook's implementation
-                  // now handles the optimistic updates (both RAM cache and persistent storage).
                   saveRandomQuoteToCollection(randomQuote.id).catch(e => {
                     console.error('[ScanScreen] Background save failed:', e);
                   });
-
-                  // Instant UI feedback and navigation
                   PlatformServices.haptics.notificationAsync("success");
                   setShowRandomQuoteModal(false);
                   navigateToMyQuotesTop();
@@ -505,16 +398,15 @@ export default function ScanScreen() {
                 stepName="scanGalleryButton"
                 placement="top"
               >
-                <TouchableOpacity
-                  style={styles.iconButton}
+                <IconButton
+                  icon={<ImageIcon size={22} color={colors.text} />}
+                  variant="filled"
+                  size="md"
                   onPress={handlePickImage}
-                  accessible={true}
+                  style={styles.iconButton}
                   accessibilityLabel="Sélectionner une image dans la galerie"
-                  accessibilityRole="button"
                   testID="gallery-button"
-                >
-                  <ImageIcon size={24} color="#E5E7EB" />
-                </TouchableOpacity>
+                />
               </InteractiveTooltip>
 
               <View style={styles.scanButtonContainer}>
@@ -523,38 +415,28 @@ export default function ScanScreen() {
                   stepName="scanButton"
                   placement="top"
                 >
-                  <TouchableOpacity
-                    style={[
-                      styles.scanButton,
-                      isLoading && styles.scanButtonActive,
-                      !device && styles.scanButtonDisabled,
-                      (!isTextDetectedLive && device) && { borderColor: 'rgba(229, 231, 235, 0.4)', shadowColor: '#E5E7EB', shadowOpacity: 0.3 }
-                    ]}
+                  <CircleButton
+                    icon={<ScanLine size={28} color={(isTextDetectedLive && device) ? colors.primary : colors.text} />}
                     onPress={handleTakePhoto}
+                    size="md"
                     disabled={isLoading || !device}
-                    activeOpacity={0.9}
-                    accessible={true}
+                    active={isTextDetectedLive && !!device}
+                    inactiveColor={colors.textSecondary}
                     accessibilityLabel="Prendre une photo de la citation"
-                    accessibilityRole="button"
                     testID="capture-button"
-                  >
-                    <View>
-                      <ScanLine size={28} color={(isTextDetectedLive && device) ? colors.primary : "#E5E7EB"} />
-                    </View>
-                  </TouchableOpacity>
+                  />
                 </InteractiveTooltip>
               </View>
 
-              <TouchableOpacity
-                style={styles.iconButton}
+              <IconButton
+                icon={<Sparkles size={22} color={colors.text} />}
+                variant="filled"
+                size="md"
                 onPress={handleRandomQuotePress}
-                accessible={true}
+                style={styles.iconButton}
                 accessibilityLabel="Générer une citation aléatoire"
-                accessibilityRole="button"
                 testID="random-quote-button"
-              >
-                <Sparkles size={24} color="#E5E7EB" />
-              </TouchableOpacity>
+              />
             </View>
           </View>
         </>
@@ -635,27 +517,6 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     overflow: 'visible',
     zIndex: 3,
   },
-  corner: {
-    position: 'absolute',
-    width: 32,
-    height: 32,
-    borderColor: colors.primary,
-    shadowColor: colors.primary,
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.8,
-    shadowRadius: 8,
-    zIndex: 10,
-  },
-  scanLine: {
-    position: 'absolute',
-    width: '100%',
-    height: 2,
-    backgroundColor: colors.primary,
-    shadowColor: colors.primary,
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 1,
-    shadowRadius: 10,
-  },
   content: {
     alignItems: 'center',
     padding: 24,
@@ -666,26 +527,8 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     width: '100%',
   },
-  instructionText: {
-    fontSize: 15,
-    color: '#555',
-    marginTop: 20,
-    textAlign: 'center',
-  },
-  iconShadowWrapper: {
-    shadowColor: colors.primary,
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.8,
-    shadowRadius: 15,
-    elevation: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  iconShadow: {
-    // Pour compatibilité, mais l'ombre est sur le wrapper
-  },
   instructionTextShadow: {
-    fontSize: 15,
+    fontSize: tokens.typography.fontSize.xl,
     color: '#FFFFFF',
     marginTop: 20,
     textAlign: 'center',
@@ -693,6 +536,12 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     textShadowOffset: { width: 0, height: 0 },
     textShadowRadius: 15,
     overflow: 'visible',
+    fontFamily: tokens.typography.fontFamily.display,
+  },
+  italicText: {
+    fontFamily: tokens.typography.fontFamily.quote,
+    fontSize: tokens.typography.fontSize.xl,
+    fontStyle: 'italic',
   },
   darkOverlay: {
     ...StyleSheet.absoluteFill,
@@ -712,10 +561,12 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
   },
   iconButton: {
-    width: 45,
-    height: 45,
+    width: 48,
+    height: 48,
     borderRadius: 12,
-    backgroundColor: '#1a1a1a',
+    backgroundColor: colors.surfaceHighlight || 'rgba(255, 255, 255, 0.15)',
+    borderWidth: 1,
+    borderColor: colors.border || 'rgba(255, 255, 255, 0.2)',
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -726,41 +577,6 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     position: 'relative',
   },
-  scanButton: {
-    width: 84,
-    height: 84,
-    borderRadius: 42,
-    backgroundColor: 'transparent',
-    borderWidth: 3,
-    borderColor: colors.primary,
-    justifyContent: 'center',
-    alignItems: 'center',
-    shadowColor: colors.primary,
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 1,
-    shadowRadius: 15,
-    elevation: 8,
-    zIndex: 10,
-  },
-  scanInnerShadow: {
-    position: 'absolute',
-    top: 6,
-    left: 6,
-    right: 6,
-    bottom: 6,
-    borderRadius: 28,
-    backgroundColor: 'rgba(0,0,0,0.28)',
-  },
-  scanButtonActive: {
-    backgroundColor: 'rgba(32, 184, 205, 0.2)',
-    borderColor: '#FFFFFF',
-  },
-  scanButtonDisabled: {
-    opacity: 0.4,
-    borderColor: '#444',
-    shadowOpacity: 0,
-    elevation: 0,
-  },
   permissionText: {
     color: colors.text,
     fontSize: 16,
@@ -768,21 +584,17 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     marginBottom: 20,
   },
   permissionButton: {
-    backgroundColor: colors.primary,
-    paddingVertical: 12,
     paddingHorizontal: 32,
+    paddingVertical: 12,
     borderRadius: 8,
   },
-  permissionButtonText: {
-    color: '#0F0F0F',
-    fontSize: 16,
-    fontWeight: 'bold',
-  },
-  loadingOverlay: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: colors.backdrop,
-    justifyContent: 'center',
+  iconShadowWrapper: {
+    shadowColor: colors.primary,
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.8,
+    shadowRadius: 15,
+    elevation: 8,
     alignItems: 'center',
-    zIndex: 99,
+    justifyContent: 'center',
   },
 });

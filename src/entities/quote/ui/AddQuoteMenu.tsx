@@ -1,4 +1,5 @@
 import { useTheme } from '@/src/app/providers/ThemeContext';
+import { AppText } from '@/src/shared/ui';
 import { ThemeColors } from '@/src/shared/theme';
 import { Camera, Edit3 } from 'lucide-react-native';
 import React, { useMemo } from 'react';
@@ -7,10 +8,11 @@ import {
   Modal,
   Pressable,
   StyleSheet,
-  Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+
+import { useSinglePress } from '@/src/shared/lib/pressUtils';
 
 interface AddQuoteMenuProps {
   visible: boolean;
@@ -23,6 +25,16 @@ interface AddQuoteMenuProps {
 const AddQuoteMenu = React.memo(({ visible, onClose, onScanPress, onManualAddPress, triggerY }: AddQuoteMenuProps) => {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
+
+  const handleScanPress = useSinglePress(() => {
+    onScanPress();
+    onClose();
+  }, 500, [onScanPress, onClose]);
+
+  const handleManualAddPress = useSinglePress(() => {
+    onManualAddPress();
+    onClose();
+  }, 500, [onManualAddPress, onClose]);
 
   const menuStyle = useMemo(() => {
     if (triggerY === undefined) {
@@ -52,33 +64,27 @@ const AddQuoteMenu = React.memo(({ visible, onClose, onScanPress, onManualAddPre
           {/* Scan Option */}
           <TouchableOpacity
             style={styles.actionMenuItem}
-            onPress={() => {
-              onScanPress();
-              onClose();
-            }}
+            onPress={handleScanPress}
             accessible={true}
             accessibilityLabel="Scanner une citation"
             accessibilityRole="button"
             testID="scan-quote-option"
           >
             <Camera size={20} color={colors.text} style={{ marginRight: 12 }} />
-            <Text style={styles.actionMenuText}>Scanner une citation</Text>
+            <AppText style={styles.actionMenuText}>Scanner une citation</AppText>
           </TouchableOpacity>
 
           {/* Manual Add Option */}
           <TouchableOpacity
             style={[styles.actionMenuItem, { borderBottomWidth: 0 }]}
-            onPress={() => {
-              onManualAddPress();
-              onClose();
-            }}
+            onPress={handleManualAddPress}
             accessible={true}
             accessibilityLabel="Ajouter manuellement une citation"
             accessibilityRole="button"
             testID="manual-entry-button"
           >
             <Edit3 size={20} color={colors.text} style={{ marginRight: 12 }} />
-            <Text style={styles.actionMenuText}>Ajouter une citation</Text>
+            <AppText style={styles.actionMenuText}>Ajouter une citation</AppText>
           </TouchableOpacity>
         </View>
       </Pressable>
