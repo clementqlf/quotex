@@ -13,7 +13,10 @@ export type BlockKey =
     | 'definition'
     | 'editions'    // Inventaire.io editions block
     | 'connection'  // Connection to another resource
-    | 'bookInfo'; // bookInfo is usually for QuoteDetail to show book, whereas bookDescription is for BookDetail
+    | 'bookInfo'    // bookInfo is usually for QuoteDetail to show book, whereas bookDescription is for BookDetail
+    | 'notableWorks' // Notable works section on Author page
+    | 'library'     // User's book library
+    | 'bio';        // User biography/description
 
 export interface BlockConfig {
     key: BlockKey;
@@ -80,13 +83,28 @@ export const BLOCK_CONFIGS: Record<BlockKey, BlockConfig> = {
     },
     connection: {
         key: 'connection',
-        label: 'Connexion',
+        label: 'Relation',
         icon: Link,
     },
     editions: {
         key: 'editions',
         label: 'Éditions',
         icon: Library,
+    },
+    notableWorks: {
+        key: 'notableWorks',
+        label: 'Œuvres Notables',
+        icon: BookOpen,
+    },
+    library: {
+        key: 'library',
+        label: 'Bibliothèque',
+        icon: Library,
+    },
+    bio: {
+        key: 'bio',
+        label: 'Description',
+        icon: MessageSquare,
     },
 };
 
@@ -113,3 +131,14 @@ export const QUOTE_DETAIL_BLOCK_OPTIONS: BlockKey[] = [
     'similarBooks',
     'similarAuthors'
 ];
+
+/**
+ * Transforms an array of BlockKeys into an array of BlockOptions with key and human-readable label.
+ */
+export function getBlockOptions(keys: BlockKey[]): { key: BlockKey; label: string }[] {
+    return keys.map(key => ({
+        key,
+        label: BLOCK_CONFIGS[key]?.label || key,
+    }));
+}
+

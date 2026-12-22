@@ -2,142 +2,38 @@ import { useAuth } from '@/src/app/providers/AuthContext';
 import { useTheme } from '@/src/app/providers/ThemeContext';
 import { useUserProfile } from '@/src/entities/user/api/useUserProfile';
 import { authService } from '@/src/entities/user/api/AuthService';
-import { UserAvatar } from '@/src/entities/user/ui/UserAvatar';
+import { Avatar } from '@/src/shared/ui/Avatar';
 import { supabase } from '@/src/shared/api/supabase';
 import { UGCModerationService } from '@/src/shared/api/UGCModerationService';
 import { getBookTitle, decodeBase64, isUserQuote } from '@/src/shared/lib/dataHelpers';
 import { useQuote } from '@/src/entities/quote/providers/QuoteProvider';
 import { ThemeColors } from '@/src/shared/theme';
+import { CounterTab, AppText, AppText as Text, Input, UserProfileSkeleton, QuoteSkeleton, Button, TabBar } from '@/src/shared/ui';
+import { BlockWrapper } from '@/src/shared/ui/blocks/BlockWrapper';
+import { DetailHeaderBar } from '@/src/shared/ui/details';
+import { LibraryBlock } from '@/src/shared/ui/blocks/LibraryBlock';
 import { SavedQuotesBlock } from '@/src/shared/ui/blocks/SavedQuotesBlock';
+import { UserListModal } from '@/src/shared/ui/modals/UserListModal';
 import { useQueryClient } from '@tanstack/react-query';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { BookOpen, Camera, ChevronLeft, Library, MoreHorizontal, Quote, X } from 'lucide-react-native';
-import React, { useEffect, useMemo, useState } from 'react';
+import { useLocalSearchParams } from 'expo-router'; import { useRouter } from '@/src/shared/navigation/useRouter';
+import { Camera, MoreHorizontal, Quote, X } from 'lucide-react-native';
+import React, { useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
   Alert,
-  Animated,
-  Image,
   Modal,
   Platform,
   ScrollView,
   StyleSheet,
-  Text,
   TextInput,
   TouchableOpacity,
   View
 } from 'react-native';
-import AnimatedReanimated, { useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { FlashList } from '@shopify/flash-list';
 
-
-
-const BookSkeleton = ({ colors }: { colors: ThemeColors }) => {
-  const [pulseAnim] = useState(() => new Animated.Value(0.3));
-
-  useEffect(() => {
-    Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulseAnim, {
-          toValue: 0.8,
-          duration: 1000,
-          useNativeDriver: true,
-        }),
-        Animated.timing(pulseAnim, {
-          toValue: 0.3,
-          duration: 1000,
-          useNativeDriver: true,
-        }),
-      ])
-    ).start();
-  }, [pulseAnim]);
-
-  return (
-    <Animated.View
-      style={{
-        width: 90,
-        height: 135,
-        borderRadius: 8,
-        backgroundColor: colors.surfaceHighlight,
-        opacity: pulseAnim,
-      }}
-    />
-  );
-};
-
-const QuoteSkeleton = ({ colors }: { colors: ThemeColors }) => {
-  const [pulseAnim] = useState(() => new Animated.Value(0.3));
-
-  useEffect(() => {
-    Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulseAnim, {
-          toValue: 0.8,
-          duration: 1000,
-          useNativeDriver: true,
-        }),
-        Animated.timing(pulseAnim, {
-          toValue: 0.3,
-          duration: 1000,
-          useNativeDriver: true,
-        }),
-      ])
-    ).start();
-  }, [pulseAnim]);
-
-  return (
-    <Animated.View
-      style={{
-        width: '100%',
-        height: 100,
-        borderRadius: 12,
-        backgroundColor: colors.surfaceHighlight,
-        opacity: pulseAnim,
-      }}
-    />
-  );
-};
-
-export const UserProfileSkeleton = ({ colors }: { colors: ThemeColors }) => {
-  const opacity = useSharedValue(0.3);
-
-  React.useEffect(() => {
-    opacity.value = withRepeat(
-      withSequence(
-        withTiming(0.8, { duration: 1000 }),
-        withTiming(0.3, { duration: 1000 })
-      ),
-      -1,
-      true
-    );
-  }, [opacity]);
-
-  const animatedStyle = useAnimatedStyle(() => ({ opacity: opacity.value }));
-
-  return (
-    <View style={{ flex: 1, padding: 16 }}>
-       <View style={{ alignItems: 'center', marginBottom: 24, marginTop: 16 }}>
-          <AnimatedReanimated.View style={[{ width: 80, height: 80, borderRadius: 40, backgroundColor: colors.surfaceHighlight, marginBottom: 12 }, animatedStyle]} />
-          <AnimatedReanimated.View style={[{ width: '50%', height: 26, borderRadius: 4, backgroundColor: colors.surfaceHighlight, marginBottom: 4 }, animatedStyle]} />
-          <AnimatedReanimated.View style={[{ width: '30%', height: 16, borderRadius: 4, backgroundColor: colors.surfaceHighlight, marginBottom: 16 }, animatedStyle]} />
-          <AnimatedReanimated.View style={[{ width: '40%', height: 36, borderRadius: 8, backgroundColor: colors.surfaceHighlight, marginBottom: 24 }, animatedStyle]} />
-       </View>
-       
-       <View style={{ flexDirection: 'row', gap: 12, marginBottom: 24 }}>
-          <AnimatedReanimated.View style={[{ flex: 1, height: 60, borderRadius: 12, backgroundColor: colors.surfaceHighlight }, animatedStyle]} />
-          <AnimatedReanimated.View style={[{ flex: 1, height: 60, borderRadius: 12, backgroundColor: colors.surfaceHighlight }, animatedStyle]} />
-          <AnimatedReanimated.View style={[{ flex: 1, height: 60, borderRadius: 12, backgroundColor: colors.surfaceHighlight }, animatedStyle]} />
-       </View>
-       
-       <AnimatedReanimated.View style={[{ width: '100%', height: 80, borderRadius: 16, backgroundColor: colors.surfaceHighlight, marginBottom: 24 }, animatedStyle]} />
-       <AnimatedReanimated.View style={[{ width: '100%', height: 120, borderRadius: 16, backgroundColor: colors.surfaceHighlight, marginBottom: 24 }, animatedStyle]} />
-    </View>
-  );
-};
 
 
 
@@ -244,25 +140,6 @@ export default function UserProfileScreen() {
     fetchFollowList(tab);
   };
 
-
-  const groupedBooks = useMemo(() => {
-    const groups: Record<string, any[]> = {
-      'READING': [],
-      'FINISHED': [],
-      'TO_READ': [],
-      'DROPPED': []
-    };
-    userBooks.forEach((ub: any) => {
-      const status = ub.status || 'TO_READ';
-      if (groups[status]) {
-        groups[status].push(ub.book);
-      } else {
-        if (!groups['TO_READ']) groups['TO_READ'] = [];
-        groups['TO_READ'].push(ub.book);
-      }
-    });
-    return groups;
-  }, [userBooks]);
 
   const toggleFollow = async () => {
     if (!profileData || !currentUser) return;
@@ -490,43 +367,23 @@ export default function UserProfileScreen() {
 
   if (!profileData && isProfileLoading) {
     return (
-      <SafeAreaView style={styles.safeArea}>
-        <View style={styles.header}>
-          <TouchableOpacity
-            style={styles.backButton}
-            onPress={() => router.back()}
-            accessible={true}
-            accessibilityLabel="Retour"
-            accessibilityRole="button"
-            testID="back-button"
-          >
-            <ChevronLeft size={24} color={colors.text} />
-          </TouchableOpacity>
-          <Text style={styles.headerTitle} numberOfLines={1}>{username ? `@${username}` : 'Profil'}</Text>
-          <View style={styles.placeholder} />
-        </View>
-        <UserProfileSkeleton colors={colors} />
+    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+        <DetailHeaderBar
+          title={username ? `@${username}` : 'Profil'}
+          onBack={() => router.back()}
+        />
+        <UserProfileSkeleton />
       </SafeAreaView>
     );
   }
 
   if (!profileData) {
     return (
-      <SafeAreaView style={styles.safeArea}>
-        <View style={styles.header}>
-          <TouchableOpacity
-            style={styles.backButton}
-            onPress={() => router.back()}
-            accessible={true}
-            accessibilityLabel="Retour"
-            accessibilityRole="button"
-            testID="back-button"
-          >
-            <ChevronLeft size={24} color={colors.text} />
-          </TouchableOpacity>
-          <Text style={styles.headerTitle}>Profil introuvable</Text>
-          <View style={styles.placeholder} />
-        </View>
+    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+        <DetailHeaderBar
+          title="Profil introuvable"
+          onBack={() => router.back()}
+        />
         <View style={styles.loaderContainer}>
           <Text style={{ color: colors.text }}>Utilisateur non trouvé</Text>
         </View>
@@ -535,36 +392,18 @@ export default function UserProfileScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       <View style={styles.container}>
         {/* Header */}
-        <View style={styles.header}>
-          <TouchableOpacity
-            style={styles.backButton}
-            onPress={() => router.back()}
-            accessible={true}
-            accessibilityLabel="Retour"
-            accessibilityRole="button"
-            testID="back-button"
-          >
-            <ChevronLeft size={24} color={colors.text} />
-          </TouchableOpacity>
-          <Text style={styles.headerTitle} numberOfLines={1}>@{profileData?.username || username}</Text>
-          {!isMe && profileData ? (
-            <TouchableOpacity
-              onPress={handleProfileOptions}
-              style={styles.headerAction}
-              accessible={true}
-              accessibilityLabel="Options du profil"
-              accessibilityRole="button"
-              testID="profile-options-button"
-            >
-              <MoreHorizontal size={24} color={colors.text} />
-            </TouchableOpacity>
-          ) : (
-            <View style={styles.placeholder} />
-          )}
-        </View>
+        <DetailHeaderBar
+          title={`@${profileData?.username || username}`}
+          onBack={() => router.back()}
+          actions={!isMe && profileData ? [{
+            key: 'options',
+            icon: <MoreHorizontal size={24} color={colors.text} />,
+            onPress: handleProfileOptions,
+          }] : []}
+        />
 
         <ScrollView contentContainerStyle={styles.scrollContent}>
           {/* Profile Section */}
@@ -578,7 +417,7 @@ export default function UserProfileScreen() {
               accessibilityRole="button"
               testID="avatar-button"
             >
-              <UserAvatar
+              <Avatar
                 user={{ ...profileData, image: editedImage || profileData.image || undefined }}
                 size={80}
                 style={styles.avatarImage}
@@ -610,184 +449,101 @@ export default function UserProfileScreen() {
             {isMe ? (
               isEditing ? (
                 <View style={styles.editActionsContainer}>
-                  <TouchableOpacity
-                    style={[styles.editButton, styles.saveButton]}
+                  <Button
+                    title="Enregistrer"
+                    variant="primary"
                     onPress={handleSave}
+                    isLoading={isSaving}
                     disabled={isSaving}
-                    accessible={true}
                     accessibilityLabel="Enregistrer les modifications du profil"
-                    accessibilityRole="button"
                     testID="save-profile-button"
-                  >
-                    {isSaving ? (
-                      <ActivityIndicator size="small" color="#000" />
-                    ) : (
-                      <Text style={styles.saveButtonText}>Enregistrer</Text>
-                    )}
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[styles.editButton, styles.cancelButton]}
+                  />
+                  <Button
+                    title="Annuler"
+                    variant="outline"
                     onPress={handleCancel}
                     disabled={isSaving}
-                    accessible={true}
                     accessibilityLabel="Annuler les modifications du profil"
-                    accessibilityRole="button"
                     testID="cancel-profile-button"
-                  >
-                    <Text style={styles.cancelButtonText}>Annuler</Text>
-                  </TouchableOpacity>
+                  />
                 </View>
               ) : (
-                <TouchableOpacity
-                  style={styles.editButton}
+                <Button
+                  title="Modifier le profil"
+                  variant="outline"
                   onPress={handleEditToggle}
-                  accessible={true}
                   accessibilityLabel="Modifier le profil"
-                  accessibilityRole="button"
                   testID="edit-profile-button"
-                >
-                  <Text style={styles.editButtonText}>Modifier le profil</Text>
-                </TouchableOpacity>
+                />
               )
             ) : (
-              <TouchableOpacity
-                style={[
-                  styles.followButton,
-                  isFollowing && styles.followButtonActive
-                ]}
+              <Button
+                title={isFollowing ? 'Abonné' : "S'abonner"}
+                variant={isFollowing ? 'secondary' : 'primary'}
                 onPress={toggleFollow}
-                accessible={true}
                 accessibilityLabel={isFollowing ? "Se désabonner de l'utilisateur" : "S'abonner à l'utilisateur"}
-                accessibilityRole="button"
                 testID="follow-button"
-              >
-                <Text style={[
-                  styles.followButtonText,
-                  isFollowing && styles.followButtonTextActive
-                ]}>
-                  {isFollowing ? 'Abonné' : "S'abonner"}
-                </Text>
-              </TouchableOpacity>
+              />
             )}
           </View>
 
           {/* Stats */}
-          <View style={styles.statsContainer}>
-            <TouchableOpacity 
-              style={styles.statItem}
+          <View style={{ flexDirection: 'row', gap: 12, marginBottom: 16 }}>
+            <CounterTab
+              value={profileData.followers || 0}
+              label="Abonnés"
               onPress={() => openFollowModal('followers')}
-              accessible={true}
               accessibilityLabel="Voir la liste des abonnés"
               accessibilityRole="button"
-            >
-              <Text style={styles.statValue}>{profileData.followers || 0}</Text>
-              <Text style={styles.statLabel}>Abonnés</Text>
-            </TouchableOpacity>
-            <TouchableOpacity 
-              style={styles.statItem}
+            />
+            <CounterTab
+              value={profileData.following || 0}
+              label="Abonnements"
               onPress={() => openFollowModal('following')}
-              accessible={true}
               accessibilityLabel="Voir la liste des abonnements"
               accessibilityRole="button"
-            >
-              <Text style={styles.statValue}>{profileData.following || 0}</Text>
-              <Text style={styles.statLabel}>Abonnements</Text>
-            </TouchableOpacity>
-            <TouchableOpacity 
-              style={styles.statItem}
+            />
+            <CounterTab
+              value={userQuotes.length}
+              label="Citations"
               onPress={() => {
                 if (userQuotes.length > 0) {
                   setHasRenderedQuotesModal(true);
                   setShowAllQuotesModal(true);
                 }
               }}
-              accessible={true}
               accessibilityLabel="Voir la liste des citations"
               accessibilityRole="button"
-              activeOpacity={0.7}
-            >
-              <Text style={styles.statValue}>{userQuotes.length}</Text>
-              <Text style={styles.statLabel}>Citations</Text>
-            </TouchableOpacity>
+            />
           </View>
 
           {/* Bio */}
-          <View style={styles.section}>
+          <BlockWrapper blockKey="bio">
             {isEditing ? (
-              <View style={styles.editInputsContainer}>
-                <Text style={styles.inputLabel}>Bio</Text>
-                <TextInput
-                  style={styles.bioInput}
-                  value={editedBio}
-                  onChangeText={setEditedBio}
-                  placeholder="Décrivez-vous..."
-                  placeholderTextColor={colors.textTertiary}
-                  multiline
-                  accessible={true}
-                  accessibilityLabel="Description"
-                  testID="bio-input"
-                />
-              </View>
+              <Input
+                label="Bio"
+                value={editedBio}
+                onChangeText={setEditedBio}
+                placeholder="Décrivez-vous..."
+                multiline
+                inputContainerStyle={{ minHeight: 80, paddingVertical: 10 }}
+                containerStyle={{ marginBottom: 0 }}
+                accessible={true}
+                accessibilityLabel="Description"
+                testID="bio-input"
+              />
             ) : (
-              <Text style={styles.bioText}>{profileData.bio || "Aucune description"}</Text>
+              <AppText color={profileData.bio ? 'default' : 'tertiary'} align="center">
+                {profileData.bio || "Aucune description"}
+              </AppText>
             )}
-          </View>
+          </BlockWrapper>
 
           {/* Library Section */}
-          <View style={styles.section}>
-            <View style={styles.sectionHeader}>
-              <Library size={16} color={colors.primary} />
-              <Text style={styles.sectionTitle}>Bibliothèque</Text>
-            </View>
-
-            {userBooks.length > 0 ? (
-              <View style={styles.libraryContainer}>
-                {['READING', 'FINISHED', 'TO_READ', 'DROPPED'].map((status) => {
-                  const books = groupedBooks[status];
-                  if (!books || books.length === 0) return null;
-
-                  const statusLabels: Record<string, string> = {
-                    'READING': 'En cours',
-                    'FINISHED': 'Terminé',
-                    'TO_READ': 'À lire',
-                    'DROPPED': 'Abandonné'
-                  };
-
-                  return (
-                    <View key={status} style={styles.libraryStatusSection}>
-                      <Text style={styles.libraryStatusTitle}>{statusLabels[status]}</Text>
-                      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                        {books.map((book: any) => (
-                          <TouchableOpacity
-                            key={book.id}
-                            style={styles.bookItem}
-                            onPress={() => router.push({ pathname: '/book-detail', params: { bookId: book.id.toString(), bookTitle: book.title } })}
-                          >
-                            {book.cover ? (
-                              <Image source={{ uri: book.cover }} style={styles.bookCover} />
-                            ) : (
-                              <View style={[styles.bookCover, styles.placeholderCover]}>
-                                <BookOpen size={20} color={colors.textTertiary} />
-                              </View>
-                            )}
-                            <Text numberOfLines={2} style={styles.bookTitle}>{book.title}</Text>
-                          </TouchableOpacity>
-                        ))}
-                      </ScrollView>
-                    </View>
-                  );
-                })}
-              </View>
-            ) : (isProfileLoading || isFetching) ? (
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>
-                <BookSkeleton colors={colors} />
-                <BookSkeleton colors={colors} />
-                <BookSkeleton colors={colors} />
-              </ScrollView>
-            ) : (
-              <Text style={styles.placeholderText}>Cet utilisateur n&apos;a pas encore de livres dans sa bibliothèque.</Text>
-            )}
-          </View>
+          <LibraryBlock
+            books={userBooks}
+            isLoading={isProfileLoading || isFetching}
+          />
 
           {/* User's Quotes */}
           {(isProfileLoading || isFetching) ? (
@@ -817,122 +573,26 @@ export default function UserProfileScreen() {
       </View>
 
       {/* Modal Abonnés / Abonnements */}
-      <Modal
+      <UserListModal<'followers' | 'following'>
         visible={isFollowModalVisible}
-        animationType="slide"
-        transparent={true}
-        onRequestClose={() => setIsFollowModalVisible(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <SafeAreaView style={styles.modalContainer}>
-            {/* Header / Tabs */}
-            <View style={styles.modalHeader}>
-              <View style={styles.modalTabs}>
-                <TouchableOpacity
-                  style={[
-                    styles.modalTabButton,
-                    followModalTab === 'followers' && styles.modalTabButtonActive,
-                  ]}
-                  onPress={() => {
-                    setFollowModalTab('followers');
-                    fetchFollowList('followers');
-                  }}
-                >
-                  <Text
-                    style={[
-                      styles.modalTabText,
-                      followModalTab === 'followers' && styles.modalTabTextActive,
-                    ]}
-                  >
-                    Abonnés
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[
-                    styles.modalTabButton,
-                    followModalTab === 'following' && styles.modalTabButtonActive,
-                  ]}
-                  onPress={() => {
-                    setFollowModalTab('following');
-                    fetchFollowList('following');
-                  }}
-                >
-                  <Text
-                    style={[
-                      styles.modalTabText,
-                      followModalTab === 'following' && styles.modalTabTextActive,
-                    ]}
-                  >
-                    Abonnements
-                  </Text>
-                </TouchableOpacity>
-              </View>
-              <TouchableOpacity
-                style={styles.modalCloseButton}
-                onPress={() => setIsFollowModalVisible(false)}
-                accessible={true}
-                accessibilityLabel="Fermer"
-                accessibilityRole="button"
-              >
-                <X size={20} color={colors.text} />
-              </TouchableOpacity>
-            </View>
-
-            {/* List / Content */}
-            <View style={styles.modalBody}>
-              {isFollowListLoading ? (
-                <View style={styles.modalLoaderContainer}>
-                  <ActivityIndicator size="large" color={colors.primary} />
-                </View>
-              ) : followList.length > 0 ? (
-                <ScrollView
-                  contentContainerStyle={styles.modalListContent}
-                  showsVerticalScrollIndicator={false}
-                >
-                  {followList.map((user: any) => (
-                    <TouchableOpacity
-                      key={user.id}
-                      style={styles.userRow}
-                      onPress={() => {
-                        setIsFollowModalVisible(false);
-                        // Redirect to profile
-                        router.push({
-                          pathname: '/user-profile',
-                          params: { username: user.username },
-                        });
-                      }}
-                    >
-                      <UserAvatar
-                        user={user}
-                        size={48}
-                        style={styles.userRowAvatar}
-                        textStyle={styles.userRowAvatarText}
-                      />
-                      <View style={styles.userRowInfo}>
-                        <Text style={styles.userRowName}>{user.name}</Text>
-                        <Text style={styles.userRowUsername}>@{user.username}</Text>
-                        {user.bio ? (
-                          <Text style={styles.userRowBio} numberOfLines={1}>
-                            {user.bio}
-                          </Text>
-                        ) : null}
-                      </View>
-                    </TouchableOpacity>
-                  ))}
-                </ScrollView>
-              ) : (
-                <View style={styles.modalEmptyContainer}>
-                  <Text style={styles.modalEmptyText}>
-                    {followModalTab === 'followers'
-                      ? "Aucun abonné pour le moment."
-                      : "Aucun abonnement pour le moment."}
-                  </Text>
-                </View>
-              )}
-            </View>
-          </SafeAreaView>
-        </View>
-      </Modal>
+        onClose={() => setIsFollowModalVisible(false)}
+        tabs={[
+          { key: 'followers', label: 'Abonnés' },
+          { key: 'following', label: 'Abonnements' },
+        ]}
+        activeTab={followModalTab}
+        onTabChange={(tabKey) => {
+          setFollowModalTab(tabKey);
+          fetchFollowList(tabKey);
+        }}
+        users={followList}
+        isLoading={isFollowListLoading}
+        emptyText={
+          followModalTab === 'followers'
+            ? 'Aucun abonné pour le moment.'
+            : 'Aucun abonnement pour le moment.'
+        }
+      />
 
       {/* Modal de toutes les citations */}
       {hasRenderedQuotesModal && (
@@ -944,56 +604,16 @@ export default function UserProfileScreen() {
         >
           <View style={styles.quotesModalContainer}>
             <View style={styles.quotesModalHeader}>
-              <View style={styles.modalTabs}>
-                <TouchableOpacity
-                  style={[
-                    styles.modalTabButton,
-                    modalQuoteFilter === 'ALL' && styles.modalTabButtonActive,
-                  ]}
-                  onPress={() => setModalQuoteFilter('ALL')}
-                >
-                  <Text
-                    style={[
-                      styles.modalTabText,
-                      modalQuoteFilter === 'ALL' && styles.modalTabTextActive,
-                    ]}
-                  >
-                    Tout
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[
-                    styles.modalTabButton,
-                    modalQuoteFilter === 'PUBLISHED' && styles.modalTabButtonActive,
-                  ]}
-                  onPress={() => setModalQuoteFilter('PUBLISHED')}
-                >
-                  <Text
-                    style={[
-                      styles.modalTabText,
-                      modalQuoteFilter === 'PUBLISHED' && styles.modalTabTextActive,
-                    ]}
-                  >
-                    Publiés
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[
-                    styles.modalTabButton,
-                    modalQuoteFilter === 'SAVED' && styles.modalTabButtonActive,
-                  ]}
-                  onPress={() => setModalQuoteFilter('SAVED')}
-                >
-                  <Text
-                    style={[
-                      styles.modalTabText,
-                      modalQuoteFilter === 'SAVED' && styles.modalTabTextActive,
-                    ]}
-                  >
-                    Partagées
-                  </Text>
-                </TouchableOpacity>
-              </View>
+              <TabBar
+                tabs={[
+                  { id: 'ALL', label: 'Tout' },
+                  { id: 'PUBLISHED', label: 'Publiées' },
+                  { id: 'SAVED', label: 'Partagées' }
+                ]}
+                activeTab={modalQuoteFilter}
+                onTabPress={(tabId) => setModalQuoteFilter(tabId as any)}
+                style={{ flex: 1, paddingHorizontal: 0, paddingBottom: 0, borderBottomWidth: 0, backgroundColor: 'transparent' }}
+              />
               <TouchableOpacity 
                 style={styles.modalCloseButton} 
                 onPress={() => setShowAllQuotesModal(false)}
@@ -1055,34 +675,6 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   container: {
     flex: 1,
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
-  backButton: {
-    padding: 4,
-  },
-  headerTitle: {
-    fontSize: 18,
-    color: colors.text,
-    flex: 1,
-    textAlign: 'center',
-    fontWeight: '600',
-  },
-  placeholder: {
-    width: 32,
-  },
-  headerAction: {
-    padding: 4,
-    width: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   loaderContainer: {
     flex: 1,
@@ -1177,12 +769,7 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     padding: 16,
     marginBottom: 16,
   },
-  bioText: {
-    fontSize: 14,
-    lineHeight: 20,
-    color: colors.text,
-    textAlign: 'center',
-  },
+
   linksContainer: {
     flexDirection: 'row',
     justifyContent: 'center',
@@ -1196,30 +783,6 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   linkText: {
     fontSize: 12,
     color: colors.primary,
-  },
-  statsContainer: {
-    flexDirection: 'row',
-    gap: 12,
-    marginBottom: 16,
-  },
-  statItem: {
-    flex: 1,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.surfaceHighlight,
-    borderRadius: 12,
-    padding: 12,
-    alignItems: 'center',
-  },
-  statValue: {
-    fontSize: 18,
-    color: colors.primary,
-    fontWeight: 'bold',
-  },
-  statLabel: {
-    fontSize: 12,
-    color: colors.textSecondary,
-    marginTop: 4,
   },
   sectionTitle: {
     fontSize: 14,
@@ -1237,42 +800,6 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     color: colors.textTertiary,
     textAlign: 'center',
     paddingVertical: 24,
-  },
-
-  libraryContainer: {
-    gap: 16,
-  },
-  libraryStatusSection: {
-    marginBottom: 4,
-  },
-  libraryStatusTitle: {
-    fontSize: 12,
-    color: colors.textSecondary,
-    fontWeight: '600',
-    marginBottom: 8,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-  bookItem: {
-    width: 90,
-    marginRight: 12,
-  },
-  bookCover: {
-    width: 90,
-    height: 135,
-    borderRadius: 8,
-    backgroundColor: colors.surfaceHighlight,
-    marginBottom: 6,
-  },
-  placeholderCover: {
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  bookTitle: {
-    fontSize: 11,
-    color: colors.text,
-    textAlign: 'center',
-    lineHeight: 14,
   },
   userNameInput: {
     borderBottomWidth: 1,
@@ -1301,24 +828,8 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   cancelButtonText: {
     color: colors.textSecondary,
   },
-  editInputsContainer: {
-    gap: 12,
-  },
-  inputLabel: {
-    fontSize: 12,
-    color: colors.textSecondary,
-    fontWeight: '600',
-    marginBottom: -4,
-  },
-  bioInput: {
-    backgroundColor: colors.surfaceHighlight,
-    borderRadius: 8,
-    padding: 12,
-    color: colors.text,
-    fontSize: 14,
-    minHeight: 80,
-    textAlignVertical: 'top',
-  },
+
+
   websiteInput: {
     backgroundColor: colors.surfaceHighlight,
     borderRadius: 8,

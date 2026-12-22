@@ -10,7 +10,8 @@ import { handleCors, json, error } from '../_shared/cors.ts';
 import { requireAuth } from '../_shared/auth.ts';
 import { sql } from '../_shared/db.ts';
 import { matchAuthor, matchBook, AuthorMatchResult, BookMatchResult } from '../_shared/entityMatcher.ts';
-import { findWorkUriByTitleAndAuthor, searchInventaireAuthors, getInventaireWorkDetails, getInventaireAuthorDetails, enrichAuthorWithInventaire } from '../_shared/inventaire.ts';
+import { searchInventaireAuthors, getInventaireWorkDetails, getInventaireAuthorDetails, enrichAuthorWithInventaire } from '../_shared/inventaire.ts';
+import { bookSearchService } from '../_shared/bookProviders.ts';
 import { enrichBookWithInventaire } from '../_shared/bookEnrichment.ts';
 import { waitUntil } from '../_shared/waitUntil.ts';
 
@@ -22,6 +23,7 @@ interface OfflineQuote {
   theme?: string;
   createdAt: string;
   userId: string;
+  idempotencyKey?: string;
 }
 
 interface SyncResult {
@@ -35,6 +37,7 @@ interface SyncResult {
   bookCreated?: boolean;
   inventaireMatch?: boolean;
   inventaireUri?: string;
+  matchSource?: 'local' | 'inventaire' | 'google-books';
   authorId?: number | null;
   bookId?: number | null;
 }
@@ -45,6 +48,23 @@ interface InventaireMatch {
   workUri?: string;
   workTitle?: string;
 }
+
+interface SequentialWorkMatch {
+  source: 'inventaire' | 'google-books';
+  workId?: string;
+  workUri?: string;
+  title: string;
+  authorName: string;
+  googleId?: string;
+  cover?: string | null;
+  description?: string | null;
+  year?: number | null;
+  pages?: number | null;
+  genre?: string | null;
+  metadataSources?: Record<string, string>;
+}
+
+// sequential match helper is now resolved via bookSearchService
 
 /// <reference path="../_shared/edge-runtime.d.ts" />
 
@@ -76,6 +96,28 @@ serve(async (req: Request) => {
 
     for (const offlineQuote of offlineQuotes) {
       try {
+        // --- Idempotency check ---
+        // If the client sends a stable op.id key, check if this quote was already inserted
+        // on a previous retry. If so, skip all logic and return the existing row.
+        if (offlineQuote.idempotencyKey) {
+          const existing = await sql`
+            SELECT id, "authorId", "bookId" FROM "Quote"
+            WHERE "idempotencyKey" = ${offlineQuote.idempotencyKey}
+            LIMIT 1
+          `;
+          if (existing.length > 0) {
+            console.log(`[sync-quotes] Idempotency hit for key ${offlineQuote.idempotencyKey}: returning existing quote ${existing[0].id}`);
+            syncResults.push({
+              quoteId: offlineQuote.id,
+              realQuoteId: existing[0].id,
+              authorId: existing[0].authorId,
+              bookId: existing[0].bookId,
+            });
+            syncedCount++;
+            continue;
+          }
+        }
+
         // First, check if we have both author and book (required for Inventaire matching)
         if (!offlineQuote.author || !offlineQuote.book) {
           console.log(`[sync-quotes] Skipping quote ${offlineQuote.id}: missing author or book`);
@@ -105,21 +147,40 @@ serve(async (req: Request) => {
         // 2. If missing in DB, check Inventaire
         const inventaireMatch: InventaireMatch = {};
         let hasInventaireMatch = false;
+        let matchSource: 'local' | 'inventaire' | 'google-books' = 'local';
+        let workMatch: SequentialWorkMatch | null = null;
 
         if ((offlineQuote.author && !authorId) || (offlineQuote.book && !bookId)) {
-          console.log(`[sync-quotes] Entity missing in DB. Checking Inventaire for: author="${offlineQuote.author}", book="${offlineQuote.book}"`);
+          console.log(`🔍 [SyncQuotes] Matching external sources for: book="${offlineQuote.book}", author="${offlineQuote.author}"`);
           
           if (offlineQuote.book && offlineQuote.author) {
-            const workUri = await findWorkUriByTitleAndAuthor(offlineQuote.book, offlineQuote.author);
-            if (workUri) {
-              inventaireMatch.workUri = workUri;
+            const match = await bookSearchService.resolveSequentialMatch(offlineQuote.book, offlineQuote.author);
+            if (match) {
+              workMatch = {
+                source: match.source === 'Inventaire' ? 'inventaire' : 'google-books',
+                workId: match.id,
+                workUri: match.source === 'Inventaire' ? match.uri : undefined,
+                googleId: match.source === 'Google Books' ? match.id : match.googleId,
+                title: match.title,
+                authorName: match.authors[0] || offlineQuote.author,
+                cover: match.cover,
+                description: match.description,
+                year: match.year,
+                pages: match.pages,
+                genre: match.genre,
+                metadataSources: match.metadataSources,
+              };
               hasInventaireMatch = true;
-              console.log(`[sync-quotes] Inventaire work match found: ${workUri}`);
-              
-              const workDetails = await getInventaireWorkDetails(workUri);
-              if (workDetails) {
-                inventaireMatch.workTitle = workDetails.title;
-                if (workDetails.authorUris && workDetails.authorUris.length > 0) {
+              inventaireMatch.workTitle = workMatch.title;
+              inventaireMatch.authorName = workMatch.authorName;
+              matchSource = workMatch.source;
+
+              console.log(`✨ [SyncQuotes] Sequential match result: title="${workMatch.title}", year=${workMatch.year}, cover=${workMatch.cover ? 'YES' : 'NO'}, descLength=${workMatch.description?.length || 0}`);
+
+              if (workMatch.source === 'inventaire' && workMatch.workUri) {
+                inventaireMatch.workUri = workMatch.workUri;
+                const workDetails = await getInventaireWorkDetails(workMatch.workUri);
+                if (workDetails?.authorUris && workDetails.authorUris.length > 0) {
                   const authorDetails = await getInventaireAuthorDetails(workDetails.authorUris[0]);
                   if (authorDetails) {
                     inventaireMatch.authorUri = workDetails.authorUris[0];
@@ -149,10 +210,10 @@ serve(async (req: Request) => {
 
         // Log corrections if using Inventaire names
         if (offlineQuote.author && inventaireMatch.authorName && inventaireMatch.authorName !== offlineQuote.author) {
-          console.log(`[sync-quotes] Using Inventaire author correction: "${offlineQuote.author}" -> "${finalAuthorName}"`);
+          console.log(`[sync-quotes] Using ${matchSource} author correction: "${offlineQuote.author}" -> "${finalAuthorName}"`);
         }
         if (offlineQuote.book && inventaireMatch.workTitle && inventaireMatch.workTitle !== offlineQuote.book) {
-          console.log(`[sync-quotes] Using Inventaire book correction: "${offlineQuote.book}" -> "${finalBookTitle}"`);
+          console.log(`[sync-quotes] Using ${matchSource} book correction: "${offlineQuote.book}" -> "${finalBookTitle}"`);
         }
 
         // 3. Create missing entities (using Inventaire data if available)
@@ -169,7 +230,21 @@ serve(async (req: Request) => {
             authorLookup = await matchAuthor(finalAuthorName, true);
             authorId = authorLookup?.id || null;
             if (authorId && inventaireMatch.authorUri) {
-              await sql`UPDATE "Author" SET "inventaireUri" = ${inventaireMatch.authorUri}, "isEnriching" = true, "isVerified" = true WHERE id = ${authorId}`;
+              const checkRow = await sql`SELECT "inventaireUri" FROM "Author" WHERE id = ${authorId} LIMIT 1`;
+              const currentUri = checkRow[0]?.inventaireUri;
+              if (currentUri && currentUri !== inventaireMatch.authorUri) {
+                // Si l'auteur trouvé a déjà un URI différent, c'est un homonyme.
+                // On crée une nouvelle ligne d'auteur distincte pour le nouvel URI.
+                const created = await sql`
+                  INSERT INTO "Author" (name, "inventaireUri", "isEnriching", "isVerified")
+                  VALUES (${finalAuthorName}, ${inventaireMatch.authorUri}, true, true)
+                  RETURNING id, name
+                `;
+                authorId = created[0].id;
+                authorLookup = { id: authorId, name: created[0].name, wasCreated: true, originalName: finalAuthorName! };
+              } else {
+                await sql`UPDATE "Author" SET "inventaireUri" = ${inventaireMatch.authorUri}, "isEnriching" = true, "isVerified" = true WHERE id = ${authorId}`;
+              }
             }
           }
         }
@@ -192,11 +267,40 @@ serve(async (req: Request) => {
           }
         }
 
+        if (bookId && workMatch) {
+          const currentBookRows = await sql`SELECT cover, description, pages, "metadataSources" FROM "Book" WHERE id = ${bookId} LIMIT 1`;
+          const curBook = currentBookRows[0];
+          const newDescription = (workMatch.description && workMatch.description.trim().length > 0)
+            ? ((!curBook?.description || workMatch.description.length > curBook.description.length) ? workMatch.description : curBook.description)
+            : curBook?.description;
+          const newCover = (workMatch.cover && workMatch.cover.trim().length > 0) ? workMatch.cover : curBook?.cover;
+
+          const mergedMetadataSources = JSON.stringify({
+            ...(curBook?.metadataSources ? (typeof curBook.metadataSources === 'string' ? JSON.parse(curBook.metadataSources) : curBook.metadataSources) : {}),
+            ...(workMatch.metadataSources || {}),
+          });
+
+          await sql`
+            UPDATE "Book"
+            SET
+              "googleId" = COALESCE(${workMatch.googleId ?? null}, "googleId"),
+              cover = ${newCover ?? null},
+              description = ${newDescription ?? null},
+              year = COALESCE(${workMatch.year ?? null}, year),
+              pages = COALESCE(${workMatch.pages ?? null}, pages),
+              genre = COALESCE(${workMatch.genre ?? null}, genre),
+              "isVerified" = true,
+              "metadataSources" = ${mergedMetadataSources}::jsonb
+            WHERE id = ${bookId}
+          `;
+          console.log(`[sync-quotes] Persisted metadata for book ${bookId}: title="${workMatch.title}", source="${workMatch.source}"`);
+        }
+
         // Only create the quote if we found an Inventaire match
         // Create the quote with matched IDs
         const quoteRows = await sql`
-          INSERT INTO "Quote" ("text", "date", "authorId", "bookId", "userId", "theme", "likesCount")
-          VALUES (${offlineQuote.text}, ${offlineQuote.createdAt}, ${authorId}, ${bookId}, ${authUser.id}, ${offlineQuote.theme || null}, 0)
+          INSERT INTO "Quote" ("text", "date", "authorId", "bookId", "userId", "theme", "likesCount", "idempotencyKey")
+          VALUES (${offlineQuote.text}, ${offlineQuote.createdAt}, ${authorId}, ${bookId}, ${authUser.id}, ${offlineQuote.theme || null}, 0, ${offlineQuote.idempotencyKey || null})
           RETURNING id
         `;
 
@@ -217,9 +321,22 @@ serve(async (req: Request) => {
           waitUntil(enrichAuthorWithInventaire(authorId, undefined, undefined, true));
         }
 
-        if (bookLookup?.wasCreated && bookId) {
-          console.log(`[sync-quotes] Triggering book enrichment for ${bookId}`);
-          waitUntil(enrichBookWithInventaire(bookId));
+        if (bookId && inventaireMatch.workUri) {
+          let shouldEnrich = bookLookup?.wasCreated;
+          if (!shouldEnrich) {
+            const bookRows = await sql`SELECT description, cover FROM "Book" WHERE id = ${bookId} LIMIT 1`;
+            const bookData = bookRows[0];
+            const isIncomplete = !bookData?.description || bookData.description.length < 30 || !bookData?.cover;
+            if (isIncomplete) {
+              shouldEnrich = true;
+            }
+          }
+          if (shouldEnrich) {
+            console.log(`[sync-quotes] Triggering book enrichment for ${bookId} (wasCreated=${!!bookLookup?.wasCreated})`);
+            waitUntil(enrichBookWithInventaire(bookId));
+          }
+        } else if (bookLookup?.wasCreated && bookId && !inventaireMatch.workUri) {
+          console.log(`[sync-quotes] Skipping Inventaire enrichment for book ${bookId}: no inventaireUri (source=${matchSource})`);
         }
 
         // Record sync result with corrections
@@ -234,6 +351,7 @@ serve(async (req: Request) => {
           bookCreated: bookLookup?.wasCreated,
           inventaireMatch: hasInventaireMatch || !!inventaireMatch.authorUri,
           inventaireUri: inventaireMatch.workUri || inventaireMatch.authorUri,
+          matchSource,
           authorId: authorId,
           bookId: bookId,
         });

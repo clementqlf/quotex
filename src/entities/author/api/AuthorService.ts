@@ -3,8 +3,8 @@ import { httpClient } from '@/src/shared/api/HttpClient';
 import { normalizeInventaireUri } from '@/src/shared/api/InventaireService';
 import { parseJsonField } from '@/src/shared/lib/dataHelpers';
 import { STORAGE_KEYS, StorageService } from '@/src/shared/api/StorageService';
-import { Author, Book } from '@/src/shared/api/types';
-import { isOffline, logFetchError } from '@/src/shared/lib/offline/networkUtils';
+import { Author, Book, ExternalBookResult } from '@/src/shared/api/types';
+import { isOffline, logFetchError, isNetworkError } from '@/src/shared/lib/offline/networkUtils';
 
 // Debug flag - set to false to disable debug logs in production
 const DEBUG_AUTHOR_SERVICE = false;
@@ -45,25 +45,36 @@ class AuthorService {
         return storedAuthors || [];
     }
 
-    async getAuthorByName(name: string): Promise<Author | undefined> {
+    async getAuthorByName(name: string, inventaireUri?: string): Promise<Author | undefined> {
         if (await isOffline()) {
             debugLog('getAuthorByName: device is offline, using cache');
             const storedAuthors = await StorageService.getItem<Author[]>(STORAGE_KEYS.AUTHORS);
+            if (inventaireUri) {
+                const found = (storedAuthors || []).find(a => a.inventaireUri === inventaireUri);
+                if (found) return found;
+            }
             return (storedAuthors || []).find(a => a.name.toLowerCase() === name.toLowerCase() || a.name === name);
         }
 
         try {
-            const author = await httpClient.get<any>(`/authors/by-name/${encodeURIComponent(name)}`);
+            const url = `/authors/by-name/${encodeURIComponent(name)}${inventaireUri ? `?inventaireUri=${encodeURIComponent(inventaireUri)}` : ''}`;
+            const author = await httpClient.get<any>(url);
             return {
                 ...author,
                 similarAuthors: author.similarAuthors || []
             };
         } catch (error) {
             logFetchError('Error fetching author by name from server', error);
+            if (isNetworkError(error)) {
+                const storedAuthors = await StorageService.getItem<Author[]>(STORAGE_KEYS.AUTHORS);
+                if (inventaireUri) {
+                    const found = (storedAuthors || []).find(a => a.inventaireUri === inventaireUri);
+                    if (found) return found;
+                }
+                return (storedAuthors || []).find(a => a.name.toLowerCase() === name.toLowerCase() || a.name === name);
+            }
+            return undefined;
         }
-
-        const storedAuthors = await StorageService.getItem<Author[]>(STORAGE_KEYS.AUTHORS);
-        return (storedAuthors || []).find(a => a.name.toLowerCase() === name.toLowerCase() || a.name === name);
     }
 
     async getAuthorById(id: number): Promise<Author | undefined> {
@@ -81,10 +92,12 @@ class AuthorService {
             };
         } catch (error) {
             logFetchError('Error fetching author by ID from server', error);
+            if (isNetworkError(error)) {
+                const storedAuthors = await StorageService.getItem<Author[]>(STORAGE_KEYS.AUTHORS);
+                return (storedAuthors || []).find(a => a.id === id);
+            }
+            return undefined;
         }
-
-        const storedAuthors = await StorageService.getItem<Author[]>(STORAGE_KEYS.AUTHORS);
-        return (storedAuthors || []).find(a => a.id === id);
     }
 
 
@@ -104,15 +117,61 @@ class AuthorService {
                 : `/books?authorName=${encodeURIComponent(authorName)}`;
 
             const books = await httpClient.get<any[]>(path);
-            return books.map((b: any) => this.mapBookFromServer(b));
+            const mappedBooks = books.map((b: any) => this.mapBookFromServer(b));
+
+            // Sync offline cache for this author's books to handle deletions/updates
+            try {
+                const storedBooks = await StorageService.getItem<Book[]>(STORAGE_KEYS.BOOKS) || [];
+                const filteredBooks = storedBooks.filter(b => {
+                    const isSameAuthorId = authorId && typeof b.author === 'object' && b.author !== null && b.author.id === authorId;
+                    const bAuthorName = typeof b.author === 'string' ? b.author : b.author?.name;
+                    const isSameAuthorName = bAuthorName && authorName && bAuthorName.toLowerCase() === authorName.toLowerCase();
+                    return !(isSameAuthorId || isSameAuthorName);
+                });
+                await StorageService.setItem(STORAGE_KEYS.BOOKS, [...filteredBooks, ...mappedBooks]);
+            } catch (cacheError) {
+                debugLog('Error updating local cache in getBooksByAuthor', cacheError);
+            }
+
+            return mappedBooks;
         } catch (error) {
             logFetchError('Error fetching author books from server', error);
+            if (isNetworkError(error)) {
+                const storedBooks = await StorageService.getItem<Book[]>(STORAGE_KEYS.BOOKS);
+                return (storedBooks || []).filter(b =>
+                    (typeof b.author === 'string' ? b.author === authorName : b.author?.name === authorName)
+                );
+            }
+            return [];
+        }
+    }
+
+    async getExternalBooksByAuthor(authorId: number): Promise<ExternalBookResult[]> {
+        if (await isOffline()) {
+            return [];
         }
 
-        const storedBooks = await StorageService.getItem<Book[]>(STORAGE_KEYS.BOOKS);
-        return (storedBooks || []).filter(b =>
-            (typeof b.author === 'string' ? b.author === authorName : b.author?.name === authorName)
-        );
+        try {
+            return await httpClient.get<ExternalBookResult[]>(`/authors/${authorId}/external-books`);
+        } catch (error) {
+            logFetchError('Error fetching author external books from server', error);
+            throw error;
+        }
+    }
+
+    async resolveGoogleBook(title: string, author?: string): Promise<ExternalBookResult | null> {
+        if (await isOffline()) {
+            return null;
+        }
+
+        try {
+            const params = new URLSearchParams({ title });
+            if (author) params.set('author', author);
+            return await httpClient.getSafe<ExternalBookResult>(`/books/google-resolve?${params.toString()}`);
+        } catch (error) {
+            logFetchError('Error resolving Google Book by title', error);
+            return null;
+        }
     }
 
     async getBookByTitle(title: string): Promise<Book | undefined> {
@@ -131,10 +190,12 @@ class AuthorService {
             return undefined;
         } catch (error) {
             logFetchError('Error fetching book by title', error);
+            if (isNetworkError(error)) {
+                const storedBooks = await StorageService.getItem<Book[]>(STORAGE_KEYS.BOOKS);
+                return (storedBooks || []).find(b => b.title === title);
+            }
+            return undefined;
         }
-
-        const storedBooks = await StorageService.getItem<Book[]>(STORAGE_KEYS.BOOKS);
-        return (storedBooks || []).find(b => b.title === title);
     }
 
     async getBookByInventaireUri(inventaireUri: string): Promise<Book | undefined> {
@@ -153,14 +214,16 @@ class AuthorService {
 
         try {
             debugLog('getBookByInventaireUri: direct lookup', { inventaireUri });
-            const book = await httpClient.get<any>(`/books/by-inventaire/${encodeURIComponent(inventaireUri)}`);
-            return this.mapBookFromServer(book);
+            const book = await httpClient.getSafe<any>(`/books/by-inventaire/${encodeURIComponent(inventaireUri)}`);
+            return book ? this.mapBookFromServer(book) : undefined;
         } catch (error) {
             logFetchError('[AuthorService] Error fetching book by inventaireUri', error);
+            if (isNetworkError(error)) {
+                const storedBooks = await StorageService.getItem<Book[]>(STORAGE_KEYS.BOOKS);
+                return (storedBooks || []).find(b => normalizeInventaireUri(b.inventaireUri) === target);
+            }
+            return undefined;
         }
-
-        const storedBooks = await StorageService.getItem<Book[]>(STORAGE_KEYS.BOOKS);
-        return (storedBooks || []).find(b => normalizeInventaireUri(b.inventaireUri) === target);
     }
 
     async getBookById(id: number): Promise<Book | undefined> {
@@ -171,14 +234,16 @@ class AuthorService {
         }
 
         try {
-            const book = await httpClient.get<any>(`/books/${id}`);
-            return this.mapBookFromServer(book);
+            const book = await httpClient.getSafe<any>(`/books/${id}`);
+            return book ? this.mapBookFromServer(book) : undefined;
         } catch (error) {
             logFetchError('Error fetching book by ID', error);
+            if (isNetworkError(error)) {
+                const storedBooks = await StorageService.getItem<Book[]>(STORAGE_KEYS.BOOKS);
+                return (storedBooks || []).find(b => b.id === id);
+            }
+            return undefined;
         }
-
-        const storedBooks = await StorageService.getItem<Book[]>(STORAGE_KEYS.BOOKS);
-        return (storedBooks || []).find(b => b.id === id);
     }
 
     async toggleSaveAuthor(id: number): Promise<{ isSaved: boolean; followersCount: number } | null> {
@@ -278,10 +343,12 @@ class AuthorService {
             return mappedBooks;
         } catch (error) {
             logFetchError('Error fetching books from server', error);
+            if (isNetworkError(error)) {
+                const storedBooks = await StorageService.getItem<Book[]>(STORAGE_KEYS.BOOKS);
+                return storedBooks || [];
+            }
+            return [];
         }
-
-        const storedBooks = await StorageService.getItem<Book[]>(STORAGE_KEYS.BOOKS);
-        return storedBooks || [];
     }
 
 
@@ -299,12 +366,14 @@ class AuthorService {
             return books.map((b: any) => this.mapBookFromServer(b));
         } catch (error) {
             logFetchError('Error fetching notable works', error);
+            if (isNetworkError(error)) {
+                const storedBooks = await StorageService.getItem<Book[]>(STORAGE_KEYS.BOOKS);
+                return (storedBooks || []).filter(b => 
+                    typeof b.author === 'object' && b.author !== null && b.author.id === authorId
+                );
+            }
+            return [];
         }
-
-        const storedBooks = await StorageService.getItem<Book[]>(STORAGE_KEYS.BOOKS);
-        return (storedBooks || []).filter(b => 
-            typeof b.author === 'object' && b.author !== null && b.author.id === authorId
-        );
     }
 }
 

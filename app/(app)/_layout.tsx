@@ -13,6 +13,13 @@ export default function AppLayout() {
         }}
       />
       <Stack.Screen
+        name="author-works"
+        options={{
+          presentation: 'modal',
+          animation: 'slide_from_right',
+        }}
+      />
+      <Stack.Screen
         name="book-detail"
         options={{
           presentation: 'modal',
@@ -31,7 +38,8 @@ export default function AppLayout() {
         name="quote-detail"
         options={{
           presentation: 'modal',
-          contentStyle: { backgroundColor: 'transparent' },
+          animation: 'slide_from_bottom',
+          gestureEnabled: true,
         }}
       />
       <Stack.Screen

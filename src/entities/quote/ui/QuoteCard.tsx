@@ -1,25 +1,26 @@
 import { useTheme } from '@/src/app/providers/ThemeContext';
 import { TOUR_STEPS, useAppTourState } from '@/src/shared/stores/appTourStore';
 import { Quote } from '@/src/shared/api/types';
-import { getAuthorName, getBookTitle } from '@/src/shared/lib/dataHelpers';
+import { getAuthorName, getBookTitle, getDynamicQuoteFontSize } from '@/src/shared/lib/dataHelpers';
 import { formatRelativeDate } from '@/src/shared/lib/dateUtils';
 import { useAuthorRealtime, useBookRealtime } from '@/src/shared/lib/hooks/useRealtimeEntity';
 import { useHaptics } from '@/src/shared/platform';
-import { ThemeColors } from '@/src/shared/theme';
-import { TypingText } from '@/src/shared/ui/TypingText';
-import { useRouter } from 'expo-router';
+import { ThemeColors, tokens as defaultTokens } from '@/src/shared/theme';
+import { AppText, IconButton, TypingText } from '@/src/shared/ui';
+import { useRouter } from '@/src/shared/navigation/useRouter';
 import { Heart, MoreVertical, Share2 } from 'lucide-react-native';
 import React, { useCallback, useMemo } from 'react';
 import {
   Pressable,
   Share,
   StyleSheet,
-  Text,
   TouchableOpacity,
   View,
 } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import EnrichingSkeleton from './EnrichingSkeleton';
+
+import { useSinglePress } from '@/src/shared/lib/pressUtils';
 
 interface QuoteCardProps {
   quote: Quote;
@@ -35,8 +36,8 @@ const isEnriching = (item: any): boolean => {
 
 const QuoteCard = React.memo(({ quote, onToggleLike, onOpenMenu, showSavedDate }: QuoteCardProps) => {
   const router = useRouter();
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const { colors, tokens = defaultTokens } = useTheme();
+  const styles = useMemo(() => createStyles(colors, tokens), [colors, tokens]);
   const { currentStepIndex, nextStep } = useAppTourState();
   const haptics = useHaptics();
 
@@ -54,8 +55,6 @@ const QuoteCard = React.memo(({ quote, onToggleLike, onOpenMenu, showSavedDate }
   const isBookEnriching = isEnriching(book);
   const isAuthorEnriching = isEnriching(author);
 
-
-
   const handleShare = useCallback(async () => {
     try {
       const authorName = getAuthorName(quote.author);
@@ -66,38 +65,45 @@ const QuoteCard = React.memo(({ quote, onToggleLike, onOpenMenu, showSavedDate }
     }
   }, [quote.text, quote.author]);
 
+  const handleSharePress = useSinglePress(handleShare, 500, [handleShare]);
+
+  const handleLikePress = useSinglePress(() => {
+    onToggleLike(quote.id);
+  }, 500, [onToggleLike, quote.id]);
+
+  const handleMenuPress = useSinglePress(() => {
+    onOpenMenu(quote);
+  }, 500, [onOpenMenu, quote]);
+
+  const handleCardPress = useSinglePress(() => {
+    const activeStepName = TOUR_STEPS[currentStepIndex];
+    const params: any = { quoteId: quote.id.toString() };
+    if (showSavedDate) {
+      params.showSavedDate = 'true';
+    }
+    if (activeStepName === 'quoteCardDetail') {
+      nextStep();
+      params.fromTour = 'true';
+    }
+    router.navigate({ pathname: '/quote-detail', params });
+  }, 500, [currentStepIndex, nextStep, quote.id, router, showSavedDate]);
+
   return (
     <View style={styles.cardWrapper}>
       <View style={styles.quoteCard}>
         {/* 3-Dots Menu Button - Top Left */}
-        <TouchableOpacity
+        <IconButton
+          icon={<MoreVertical size={20} color={colors.textTertiary} />}
+          variant="ghost"
+          size="sm"
+          onPress={handleMenuPress}
           style={styles.menuButton}
-          onPress={(e) => {
-            e.stopPropagation();
-            onOpenMenu(quote);
-          }}
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-          accessible={true}
           accessibilityLabel="Plus d'options pour cette citation"
-          accessibilityRole="button"
           testID="quote-more-options"
-        >
-          <MoreVertical size={20} color={colors.textTertiary} />
-        </TouchableOpacity>
+        />
 
         <Pressable
-          onPress={() => {
-            const activeStepName = TOUR_STEPS[currentStepIndex];
-            const params: any = { quoteId: quote.id.toString() };
-            if (showSavedDate) {
-              params.showSavedDate = 'true';
-            }
-            if (activeStepName === 'quoteCardDetail') {
-              nextStep();
-              params.fromTour = 'true';
-            }
-            router.navigate({ pathname: '/quote-detail', params });
-          }}
+          onPress={handleCardPress}
           onLongPress={async () => {
             try {
               await haptics.impactAsync('medium');
@@ -118,7 +124,7 @@ const QuoteCard = React.memo(({ quote, onToggleLike, onOpenMenu, showSavedDate }
           </Svg>
 
           {/* Quote Text */}
-          <Text style={styles.quoteText}>{quote.text}</Text>
+          <AppText style={[styles.quoteText, getDynamicQuoteFontSize(quote.text, false)]}>{quote.text}</AppText>
 
           {/* Book Info */}
           <View style={styles.bookInfo}>
@@ -131,6 +137,7 @@ const QuoteCard = React.memo(({ quote, onToggleLike, onOpenMenu, showSavedDate }
                   originalText={quote.syncCorrections?.book?.original}
                   isCorrected={!!quote.syncCorrections?.book}
                   style={[styles.bookTitle, { color: colors.text }]}
+                  resetKey={quote.id + '-book'}
                 />
               )}
 
@@ -142,10 +149,11 @@ const QuoteCard = React.memo(({ quote, onToggleLike, onOpenMenu, showSavedDate }
                   originalText={quote.syncCorrections?.author?.original}
                   isCorrected={!!quote.syncCorrections?.author}
                   style={[styles.authorName, { color: colors.primary }]}
+                  resetKey={quote.id + '-author'}
                 />
               )}
             </View>
-            <Text style={styles.dateText}>{formatRelativeDate(showSavedDate && quote.savedAt ? quote.savedAt : quote.date)}</Text>
+            <AppText style={styles.dateText}>{formatRelativeDate(showSavedDate && quote.savedAt ? quote.savedAt : quote.date)}</AppText>
           </View>
         </Pressable>
 
@@ -153,7 +161,7 @@ const QuoteCard = React.memo(({ quote, onToggleLike, onOpenMenu, showSavedDate }
         <View style={styles.actions}>
           <TouchableOpacity
             style={styles.actionButton}
-            onPress={() => onToggleLike(quote.id)}
+            onPress={handleLikePress}
             accessible={true}
             accessibilityLabel={`Aimer la citation. Nombre de j'aime actuel : ${quote.likesCount}`}
             accessibilityRole="button"
@@ -164,20 +172,20 @@ const QuoteCard = React.memo(({ quote, onToggleLike, onOpenMenu, showSavedDate }
               color={quote.isLiked ? colors.primary : colors.textTertiary}
               fill={quote.isLiked ? colors.primary : 'none'}
             />
-            <Text style={[styles.actionText, quote.isLiked && styles.actionTextActive]}>
+            <AppText style={[styles.actionText, quote.isLiked && styles.actionTextActive]}>
               {quote.likesCount}
-            </Text>
+            </AppText>
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.actionButton}
-            onPress={handleShare}
+            onPress={handleSharePress}
             accessible={true}
             accessibilityLabel="Partager la citation"
             accessibilityRole="button"
             testID="quote-share-button"
           >
             <Share2 size={20} color={colors.textTertiary} />
-            <Text style={styles.actionText}>Partager</Text>
+            <AppText style={styles.actionText}>Partager</AppText>
           </TouchableOpacity>
         </View>
       </View>
@@ -187,23 +195,23 @@ const QuoteCard = React.memo(({ quote, onToggleLike, onOpenMenu, showSavedDate }
 
 QuoteCard.displayName = 'QuoteCard';
 
-const createStyles = (colors: ThemeColors) => StyleSheet.create({
+const createStyles = (colors: ThemeColors, tokens: any) => StyleSheet.create({
   cardWrapper: {
     width: '100%',
   },
   quoteCard: {
     backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.surfaceHighlight,
-    borderRadius: 16,
-    padding: 20,
-    marginBottom: 16,
+    borderColor: colors.border,
+    borderRadius: tokens.radii.lg,
+    padding: tokens.spacing.md + 4,
+    marginBottom: tokens.spacing.md,
     overflow: 'hidden',
   },
   menuButton: {
     position: 'absolute',
-    top: 12,
-    right: 12,
+    top: tokens.spacing.sm + 4,
+    right: tokens.spacing.sm + 4,
     zIndex: 10,
     width: 32,
     height: 32,
@@ -212,20 +220,20 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   quoteIcon: {
     color: 'rgba(32, 184, 205, 0.2)',
-    marginBottom: 8,
+    marginBottom: tokens.spacing.sm,
   },
   quoteText: {
-    fontSize: 18,
-    lineHeight: 28,
+    fontSize: tokens.typography.fontSize.lg,
+    lineHeight: tokens.typography.lineHeight.lg,
     color: colors.text,
-    marginBottom: 16,
-    fontFamily: 'Times New Roman',
+    marginBottom: tokens.spacing.md,
+    fontFamily: tokens.typography.fontFamily.quote,
     fontStyle: 'italic',
     fontWeight: '100',
   },
   bookInfo: {
-    marginTop: 12,
-    paddingTop: 12,
+    marginTop: tokens.spacing.sm + 4,
+    paddingTop: tokens.spacing.sm + 4,
     borderTopWidth: 1,
     borderTopColor: colors.surfaceHighlight,
     flexDirection: 'row',
@@ -234,39 +242,42 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   bookInfoLeft: {
     flex: 1,
-    marginRight: 12,
+    marginRight: tokens.spacing.sm + 4,
   },
   bookTitle: {
-    fontSize: 14,
+    fontSize: tokens.typography.fontSize.xl,
+    lineHeight: tokens.typography.lineHeight.lg,
     color: colors.text,
-    fontWeight: '600',
-    marginBottom: 4,
+    fontFamily: tokens.typography.fontFamily.display,
+    fontWeight: tokens.typography.fontWeight.semibold,
+    marginBottom: 2,
   },
   authorName: {
-    fontSize: 13,
-    color: colors.primary,
-    fontWeight: '500',
+    fontSize: tokens.typography.fontSize.sm,
+    color: colors.textSecondary,
+    fontFamily: tokens.typography.fontFamily.body,
+    fontWeight: tokens.typography.fontWeight.medium,
   },
   dateText: {
-    fontSize: 12,
+    fontSize: tokens.typography.fontSize.xs,
     color: colors.textTertiary,
   },
   actions: {
     flexDirection: 'row',
     justifyContent: 'flex-start',
-    gap: 24,
-    marginTop: 16,
-    paddingTop: 16,
+    gap: tokens.spacing.lg,
+    marginTop: tokens.spacing.md,
+    paddingTop: tokens.spacing.md,
   },
   actionButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: tokens.spacing.xs + 2,
   },
   actionText: {
-    fontSize: 13,
+    fontSize: tokens.typography.fontSize.xs + 1,
     color: colors.textSecondary,
-    fontWeight: '500',
+    fontWeight: tokens.typography.fontWeight.medium,
   },
   actionTextActive: {
     color: colors.primary,

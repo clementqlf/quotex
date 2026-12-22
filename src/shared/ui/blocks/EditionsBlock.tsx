@@ -2,11 +2,10 @@ import { useTheme } from '@/src/app/providers/ThemeContext';
 import { Book } from '@/src/shared/api/types';
 import { httpClient } from '@/src/shared/api/HttpClient';
 import { ThemeColors } from '@/src/shared/theme';
-import { BookCopy, ExternalLink } from 'lucide-react-native';
+import { ExternalLink } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Image,
   Linking,
   ScrollView,
   StyleSheet,
@@ -14,6 +13,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { BookCover } from '../BookCover';
 import { BlockWrapper } from './BlockWrapper';
 
 interface Edition {
@@ -135,20 +135,13 @@ const EditionsBlockUI: React.FC<EditionsBlockProps> = ({ book, onRemove }) => {
                             onPress={() => handleOpenInventaire(edition.inventaireUri)}
                             activeOpacity={0.8}
                         >
-                            {/* Cover */}
-                            <View style={styles.coverContainer}>
-                                {edition.cover ? (
-                                    <Image
-                                        source={{ uri: edition.cover }}
-                                        style={styles.cover}
-                                        resizeMode="cover"
-                                    />
-                                ) : (
-                                    <View style={[styles.cover, styles.coverPlaceholder]}>
-                                        <BookCopy size={24} color={colors.textTertiary} />
-                                    </View>
-                                )}
-                            </View>
+                            <BookCover
+                                uri={edition.cover}
+                                width={118}
+                                height={177}
+                                borderRadius={0}
+                                fallbackIcon="bookCopy"
+                            />
 
                             {/* Info */}
                             <View style={styles.editionInfo}>
@@ -219,19 +212,6 @@ const createStyles = (colors: ThemeColors) =>
             borderWidth: 1,
             borderColor: colors.border,
             overflow: 'hidden',
-        },
-        coverContainer: {
-            width: '100%',
-            aspectRatio: 2 / 3,
-        },
-        cover: {
-            width: '100%',
-            height: '100%',
-        },
-        coverPlaceholder: {
-            backgroundColor: colors.surfaceHighlight,
-            justifyContent: 'center',
-            alignItems: 'center',
         },
         editionInfo: {
             padding: 8,

@@ -103,6 +103,40 @@ Le dossier [scripts/](file:///Users/chantreau/quotex/scripts) contient des autom
 
 ---
 
+## 🚀 Déploiement Supabase (GitHub Actions)
+
+Le workflow `.github/workflows/ci-cd.yml` déploie les migrations puis toutes les Edge Functions après la réussite des tests. Les déploiements sont limités aux push sur `develop` et `main` ; un `workflow_dispatch` ne déploie pas Supabase.
+
+*   La branche `develop` déploie vers l'environnement GitHub `development` et lance les E2E Maestro contre le backend de développement.
+*   La branche `main` déploie vers l'environnement GitHub `production`, qui doit exiger une approbation manuelle.
+
+Pour l'activer :
+
+1. Créez et poussez la branche `develop` depuis `main`.
+2. Dans **Settings → Environments**, créez `development` et `production`.
+3. Dans chaque environnement, définissez la variable `SUPABASE_PROJECT_REF` avec la référence du projet Supabase correspondant.
+4. Dans chaque environnement, ajoutez les secrets `SUPABASE_ACCESS_TOKEN` et `SUPABASE_DB_PASSWORD`. Utilisez un token d'accès Supabase autorisé sur les deux projets et le mot de passe de base de données propre à chacun.
+5. Dans l'environnement `production`, configurez des réviseurs requis pour approuver le déploiement avant son exécution.
+
+Les secrets de runtime des Edge Functions, notamment `DATABASE_URL`, doivent rester configurés dans les paramètres de chaque projet Supabase et ne doivent pas être ajoutés au dépôt.
+
+## 🚀 Livraison iOS sur TestFlight avec Xcode Cloud
+
+Les pull requests vers `main` et `develop` exécutent lint, vérification TypeScript et tests Jest dans GitHub Actions. Les pushs sur `develop` lancent aussi les E2E Maestro avec le backend de développement. Xcode Cloud prend en charge les archives iOS et leur distribution à TestFlight ; EAS reste disponible pour les builds Android, mais pas pour une release iOS de production en parallèle.
+
+Dans **App Store Connect → Xcode Cloud**, configurez un workflow qui :
+
+* utilise le scheme partagé `Quotex` ;
+* démarre sur chaque push de la branche `main` ;
+* archive la configuration `Release` avec la signature automatique et distribue le build au groupe TestFlight souhaité ;
+* n’utilise pas de tags `v*` ni de build EAS iOS de production en parallèle.
+
+Le script [ci_post_clone.sh](./ios/ci_scripts/ci_post_clone.sh) utilise Node.js selon `.nvmrc`, la version de CocoaPods de `Podfile.lock` et applique `CI_BUILD_NUMBER` à `CURRENT_PROJECT_VERSION`. `Info.plist` utilise `$(MARKETING_VERSION)` et `$(CURRENT_PROJECT_VERSION)`. La version marketing `1.0.0` doit être alignée entre `app.json` et le projet Xcode lors d’une nouvelle version App Store.
+
+Configurez la signature automatique, la distribution TestFlight et le groupe de testeurs dans Xcode Cloud/App Store Connect. Protégez `main` et `develop` dans GitHub en exigeant une PR, une revue et le check `Run Tests`. Dans GitHub Environments, exigez également une approbation pour `production` avant le déploiement Supabase de production.
+
+---
+
 ## 🤖 Directives Importantes pour les Agents IA (LLM)
 
 Si vous êtes une IA (Claude, Antigravity, Copilot, etc.) et que vous m'aidez à coder, **lisez attentivement et respectez scrupuleusement les règles suivantes** :

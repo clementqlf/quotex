@@ -1,4 +1,7 @@
 {
+  "cli": {
+    "appVersionSource": "remote"
+  },
   "build": {
     "development": {
       "developmentClient": true,
@@ -11,9 +14,18 @@
       },
       "env": {
         "NODE_ENV": "development",
+        "APP_VARIANT": "development",
         "EXPO_PUBLIC_SUPABASE_URL": "https://neurbzkkfxrjzjykthtn.supabase.co",
         "EXPO_PUBLIC_SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5ldXJiemtrZnhyanpqeWt0aHRuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzc3MTc1NzcsImV4cCI6MjA5MzI5MzU3N30.vwvQQCjuIfCwcJ1vyrPt1bx09_oouKATvNQnO4axIvQ",
         "EXPO_PUBLIC_API_BASE_URL": "https://neurbzkkfxrjzjykthtn.supabase.co/functions/v1"
+      }
+    },
+    "e2e": {
+      "extends": "development",
+      "developmentClient": false,
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
       }
     },
     "staging": {
@@ -33,6 +45,7 @@
     },
     "production": {
       "distribution": "store",
+      "autoIncrement": true,
       "android": {
         "buildType": "app-bundle"
       },
@@ -51,17 +64,11 @@
     "production": {
       "android": {
         "track": "production"
-      },
-      "ios": {
-        "ascAppId": "com.quotex.app"
       }
     },
     "staging": {
       "android": {
         "track": "internal"
-      },
-      "ios": {
-        "ascAppId": "com.quotex.app"
       }
     }
   }

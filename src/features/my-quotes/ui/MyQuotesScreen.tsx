@@ -1,10 +1,11 @@
+import { AppText, CounterTab, IconButton, TabBar } from '@/src/shared/ui';
 import { InteractiveTooltip } from '@/src/shared/ui/modals/InteractiveTooltip';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useIsFocused } from 'expo-router/react-navigation';
 import { FlashList, FlashListRef } from '@shopify/flash-list';
-import { useRouter } from 'expo-router';
-import { Book as BookIcon, Filter, Hash, Plus, Quote as QuoteIcon, Search, Users, X } from 'lucide-react-native';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from '@/src/shared/navigation/useRouter';
+import { Book as BookIcon, Bookmark, Filter, Hash, Plus, Quote as QuoteIcon, Search, Users, X } from 'lucide-react-native';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActionSheetIOS,
   Alert,
@@ -12,9 +13,9 @@ import {
   RefreshControl,
   ScrollView,
   StyleSheet,
-  Text,
   TouchableOpacity,
-  View
+  View,
+  Modal
 } from 'react-native';
 import Animated, {
   runOnJS,
@@ -27,7 +28,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useTabIndex } from '@/src/app/providers/TabContext';
 import ScanPreviewModal from '@/src/shared/ui/modals/ScanPreviewModal';
-import SimpleScanModal from '@/src/shared/ui/modals/SimpleScanModal';
+import SimpleScanModal, { SimpleScanResult } from '@/src/shared/ui/modals/SimpleScanModal';
+import ScanWorkflow from '@/src/features/scanner/ui/ScanWorkflow';
 import { bookDescriptions } from '@/src/shared/api/staticData';
 
 import { useAuth } from '@/src/app/providers/AuthContext';
@@ -36,7 +38,7 @@ import { useQuoteActions } from '@/src/entities/quote/lib';
 import { useQuote } from '@/src/entities/quote/providers/QuoteProvider';
 import { Quote } from '@/src/shared/api/types';
 import { getAuthorName, getBookTitle, getStatusLabel, STATUS_OPTIONS } from '@/src/shared/lib/dataHelpers';
-import { ThemeColors } from '@/src/shared/theme';
+import { ThemeColors, tokens as defaultTokens } from '@/src/shared/theme';
 
 // Entity components - OK to import from entities per FSD
 import { useAuthor } from '@/src/entities/author/providers/AuthorProvider';
@@ -74,18 +76,25 @@ const AnimatedHeaderTitle = ({ viewMode, colors, styles }: AnimatedHeaderTitlePr
   const exitProgress = useSharedValue(0);
   const direction = useSharedValue(1); // 1 = forward (slide left), -1 = backward (slide right)
 
-  // Adjust state and shared values synchronously during render when viewMode changes
+  /* eslint-disable react-hooks/immutability */
+
+  // Adjust state synchronously during render when viewMode changes
   if (viewMode !== currentMode) {
-    const currentIdx = TAB_INDEXES[currentMode];
-    const newIdx = TAB_INDEXES[viewMode];
-    direction.value = newIdx >= currentIdx ? 1 : -1;
-
-    enterProgress.value = 0;
-    exitProgress.value = 0;
-
     setPrevMode(currentMode);
     setCurrentMode(viewMode);
   }
+
+  // Adjust shared values synchronously when currentMode / prevMode changes
+  useLayoutEffect(() => {
+    if (prevMode !== null) {
+      const currentIdx = TAB_INDEXES[currentMode];
+      const prevIdx = TAB_INDEXES[prevMode];
+      direction.value = currentIdx >= prevIdx ? 1 : -1;
+
+      enterProgress.value = 0;
+      exitProgress.value = 0;
+    }
+  }, [currentMode, prevMode, direction, enterProgress, exitProgress]);
 
   // Trigger animations in response to currentMode / prevMode changes
   useEffect(() => {
@@ -99,6 +108,8 @@ const AnimatedHeaderTitle = ({ viewMode, colors, styles }: AnimatedHeaderTitlePr
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentMode, prevMode]);
+
+  /* eslint-enable react-hooks/immutability */
 
   const enterStyle = useAnimatedStyle(() => {
     return {
@@ -125,12 +136,12 @@ const AnimatedHeaderTitle = ({ viewMode, colors, styles }: AnimatedHeaderTitlePr
         {mode === 'books' && <BookIcon size={24} color={colors.text} />}
         {mode === 'authors' && <Users size={24} color={colors.text} />}
         {mode === 'themes' && <Hash size={24} color={colors.text} />}
-        <Text style={styles.headerTitle}>
+        <AppText style={styles.headerTitle}>
           {mode === 'quotes' && 'Mes Citations'}
           {mode === 'books' && 'Mes Livres'}
           {mode === 'authors' && 'Mes Auteurs'}
           {mode === 'themes' && 'Mes Thèmes'}
-        </Text>
+        </AppText>
       </>
     );
   };
@@ -182,18 +193,18 @@ const ListHeaderMemo = React.memo(function ListHeaderMemo({
       <View key="filters" style={styles.filterContainer}>
         {activeFilters.map((filter, index) => (
           <TouchableOpacity key={`${filter.type}-${filter.value}-${index}`} style={styles.filterBadge} onPress={() => removeFilter(filter)}>
-            <Text style={styles.filterBadgeText}>
+            <AppText style={styles.filterBadgeText}>
               {filter.type === 'author' ? 'Auteur' :
                 filter.type === 'book' ? 'Livre' :
                   filter.type === 'year' ? 'Année' : 'Statut'}: {
                 filter.type === 'status' ? getStatusLabel(filter.value as string) : filter.value
               }
-            </Text>
+            </AppText>
             <X size={12} color={colors.primary} />
           </TouchableOpacity>
         ))}
         <TouchableOpacity onPress={resetFilters} style={styles.clearFilterButton}>
-          <Text style={styles.clearFilterButtonText}>Tout effacer</Text>
+          <AppText style={styles.clearFilterButtonText}>Tout effacer</AppText>
         </TouchableOpacity>
       </View>
     );
@@ -215,10 +226,10 @@ const ListHeaderMemo = React.memo(function ListHeaderMemo({
               selectedStatus === 'ALL' && styles.statusFilterBadgeActive
             ]}
           >
-            <Text style={[
+            <AppText style={[
               styles.statusFilterText,
               selectedStatus === 'ALL' && styles.statusFilterTextActive
-            ]}>Tout</Text>
+            ]}>Tout</AppText>
           </TouchableOpacity>
           {STATUS_OPTIONS.map(opt => (
             <TouchableOpacity
@@ -229,10 +240,10 @@ const ListHeaderMemo = React.memo(function ListHeaderMemo({
                 selectedStatus === opt.value && { backgroundColor: opt.color + '15', borderColor: opt.color }
               ]}
             >
-              <Text style={[
+              <AppText style={[
                 styles.statusFilterText,
                 selectedStatus === opt.value && { color: opt.color }
-              ]}>{opt.label}</Text>
+              ]}>{opt.label}</AppText>
             </TouchableOpacity>
           ))}
         </ScrollView>
@@ -242,37 +253,79 @@ const ListHeaderMemo = React.memo(function ListHeaderMemo({
 
   if (viewMode === 'quotes') {
     elements.push(
-      <View key="quote-sub-pills" style={styles.tabsContainer}>
-        <TouchableOpacity
-          onPress={() => setQuoteSubFilter?.('ALL')}
-          style={[styles.tab, quoteSubFilter === 'ALL' && styles.activeTab]}
-        >
-          <Text style={[styles.tabText, quoteSubFilter === 'ALL' && styles.activeTabText]}>
-            Tout
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          onPress={() => setQuoteSubFilter?.('PUBLISHED')}
-          style={[styles.tab, quoteSubFilter === 'PUBLISHED' && styles.activeTab]}
-        >
-          <Text style={[styles.tabText, quoteSubFilter === 'PUBLISHED' && styles.activeTabText]}>
-            Publiés
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          onPress={() => setQuoteSubFilter?.('SAVED')}
-          style={[styles.tab, quoteSubFilter === 'SAVED' && styles.activeTab]}
-        >
-          <Text style={[styles.tabText, quoteSubFilter === 'SAVED' && styles.activeTabText]}>
-            Enregistré
-          </Text>
-        </TouchableOpacity>
-      </View>
+      <TabBar
+        key="quote-sub-pills"
+        tabs={[
+          { id: 'ALL', label: 'Tout' },
+          { id: 'PUBLISHED', label: 'Publiées' },
+          { id: 'SAVED', label: 'Enregistrées' },
+        ]}
+        activeTab={quoteSubFilter || 'ALL'}
+        onTabPress={(tabId) => setQuoteSubFilter?.(tabId as any)}
+        style={{ paddingHorizontal: 0, paddingBottom: 0, marginBottom: 16, backgroundColor: 'transparent' }}
+      />
     );
   }
 
   return elements.length > 0 ? <>{elements}</> : null;
-})
+});
+
+interface EmptyStateViewProps {
+  icon: React.ReactNode;
+  title: string;
+  description: string;
+  buttonLabel?: string;
+  onButtonPress?: () => void;
+  styles: any;
+}
+
+const EmptyStateView = React.memo(function EmptyStateView({
+  icon,
+  title,
+  description,
+  buttonLabel,
+  onButtonPress,
+  styles,
+}: EmptyStateViewProps) {
+  return (
+    <View style={styles.emptyStateContainer}>
+      <View style={styles.emptyStateIconContainer}>{icon}</View>
+      <AppText style={styles.emptyStateTitle}>{title}</AppText>
+      <AppText style={styles.emptyStateDescription}>{description}</AppText>
+      {buttonLabel && onButtonPress && (
+        <TouchableOpacity style={styles.emptyStateButton} onPress={onButtonPress} activeOpacity={0.8}>
+          <AppText style={styles.emptyStateButtonText}>{buttonLabel}</AppText>
+        </TouchableOpacity>
+      )}
+    </View>
+  );
+});
+
+interface AddFooterCardProps {
+  label: string;
+  icon: React.ReactNode;
+  onPress: () => void;
+  styles: any;
+}
+
+const AddFooterCard = React.memo(function AddFooterCard({
+  label,
+  icon,
+  onPress,
+  styles,
+}: AddFooterCardProps) {
+  return (
+    <TouchableOpacity
+      style={styles.addFooterCard}
+      onPress={onPress}
+      activeOpacity={0.75}
+    >
+      <View style={styles.addFooterIconContainer}>{icon}</View>
+      <AppText style={styles.addFooterLabel}>{label}</AppText>
+    </TouchableOpacity>
+  );
+});
+
 export default function MyQuotesScreen() {
   const router = useRouter();
   const { colors } = useTheme();
@@ -282,6 +335,7 @@ export default function MyQuotesScreen() {
   const [showAddMenu, setShowAddMenu] = useState(false);
   const [showSimpleScanModal, setShowSimpleScanModal] = useState(false);
   const [scannedText, setScannedText] = useState('');
+  const [activeScanResult, setActiveScanResult] = useState<SimpleScanResult | null>(null);
   const [filterModalVisible, setFilterModalVisible] = useState(false);
   const [activeFilters, setActiveFilters] = useState<FilterType[]>([]);
   const [tempFilters, setTempFilters] = useState<FilterType[]>([]);
@@ -306,7 +360,7 @@ export default function MyQuotesScreen() {
   } = useMyQuotes();
 
   const { handleConfirmSave } = useQuoteActions();
-  const { toggleSaveQuote } = useQuote();
+  const { toggleSaveQuote, syncStatus } = useQuote();
   const { tabIndex, setTabIndex } = useTabIndex();
 
   // Ref pour scroller vers le haut après un ajout via le scanner
@@ -426,13 +480,17 @@ export default function MyQuotesScreen() {
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
+      // Re-essayer les quotes en attente de sync, puis rafraîchir la liste
+      if (syncStatus.pendingCount > 0) {
+        syncStatus.syncNow();
+      }
       await refreshMyQuotes();
     } catch (error) {
       console.error("Refresh failed", error);
     } finally {
       setRefreshing(false);
     }
-  }, [refreshMyQuotes]);
+  }, [refreshMyQuotes, syncStatus]);
 
   const isScreenFocused = useIsFocused();
   // useCopilot removed
@@ -520,6 +578,10 @@ export default function MyQuotesScreen() {
     if (selectedStatus === 'ALL') return books;
     return books.filter(b => b.readingStatus === selectedStatus);
   }, [books, selectedStatus]);
+
+  const hasActiveBookFilters = activeFilters.length > 0 || selectedStatus !== 'ALL';
+  const hasActiveAuthorFilters = activeFilters.length > 0;
+  const hasActiveThemeFilters = activeFilters.length > 0;
 
   const [prevActiveFilters, setPrevActiveFilters] = useState<FilterType[]>([]);
   if (activeFilters !== prevActiveFilters) {
@@ -676,8 +738,10 @@ export default function MyQuotesScreen() {
   const themeKeyExtractor = useCallback((item: ThemeCardData) => item.theme, []);
   const statsContent = (
     <>
-      <TouchableOpacity
-        style={[styles.statItem, viewMode === 'quotes' && styles.statItemActive]}
+      <CounterTab
+        value={myQuotes.length}
+        label="Citations"
+        isActive={viewMode === 'quotes'}
         onPress={() => setViewMode('quotes')}
         activeOpacity={0.8}
         accessible={true}
@@ -685,13 +749,11 @@ export default function MyQuotesScreen() {
         accessibilityState={{ selected: viewMode === 'quotes' }}
         accessibilityLabel={`Onglet Citations, ${myQuotes.length} citations`}
         testID="tab-quotes"
-      >
-        <Text style={styles.statValue}>{myQuotes.length}</Text>
-        <Text style={styles.statLabel}>Citations</Text>
-      </TouchableOpacity>
-
-      <TouchableOpacity
-        style={[styles.statItem, viewMode === 'books' && styles.statItemActive]}
+      />
+      <CounterTab
+        value={bookCount}
+        label="Livres"
+        isActive={viewMode === 'books'}
         onPress={() => setViewMode('books')}
         activeOpacity={0.8}
         accessible={true}
@@ -699,12 +761,11 @@ export default function MyQuotesScreen() {
         accessibilityState={{ selected: viewMode === 'books' }}
         accessibilityLabel={`Onglet Livres, ${bookCount} livres`}
         testID="tab-books"
-      >
-        <Text style={styles.statValue}>{bookCount}</Text>
-        <Text style={styles.statLabel}>Livres</Text>
-      </TouchableOpacity>
-      <TouchableOpacity
-        style={[styles.statItem, viewMode === 'authors' && styles.statItemActive]}
+      />
+      <CounterTab
+        value={authorsData.length}
+        label="Auteurs"
+        isActive={viewMode === 'authors'}
         onPress={() => setViewMode('authors')}
         activeOpacity={0.8}
         accessible={true}
@@ -712,12 +773,11 @@ export default function MyQuotesScreen() {
         accessibilityState={{ selected: viewMode === 'authors' }}
         accessibilityLabel={`Onglet Auteurs, ${authorsData.length} auteurs`}
         testID="tab-authors"
-      >
-        <Text style={styles.statValue}>{authorsData.length}</Text>
-        <Text style={styles.statLabel}>Auteurs</Text>
-      </TouchableOpacity>
-      <TouchableOpacity
-        style={[styles.statItem, viewMode === 'themes' && styles.statItemActive]}
+      />
+      <CounterTab
+        value={themes.length}
+        label="Thèmes"
+        isActive={viewMode === 'themes'}
         onPress={() => setViewMode('themes')}
         activeOpacity={0.8}
         accessible={true}
@@ -725,10 +785,7 @@ export default function MyQuotesScreen() {
         accessibilityState={{ selected: viewMode === 'themes' }}
         accessibilityLabel={`Onglet Thèmes, ${themes.length} thèmes`}
         testID="tab-themes"
-      >
-        <Text style={styles.statValue}>{themes.length}</Text>
-        <Text style={styles.statLabel}>Thèmes</Text>
-      </TouchableOpacity>
+      />
     </>
   );
 
@@ -743,43 +800,40 @@ export default function MyQuotesScreen() {
             stepName="addQuoteButton"
             placement="bottom"
           >
-            <TouchableOpacity
-              style={styles.headerButton}
+            <IconButton
+              icon={<Plus size={20} color={colors.primary} />}
+              variant="outline"
+              size="md"
               onPress={() => setShowAddMenu(true)}
-              accessible={true}
+              style={{ width: 36, height: 36, borderRadius: 8, backgroundColor: colors.surface }}
               accessibilityLabel="Ajouter une citation"
-              accessibilityRole="button"
               testID="add-quote-btn"
-            >
-              <Plus size={20} color={colors.primary} />
-            </TouchableOpacity>
+            />
           </InteractiveTooltip>
           <InteractiveTooltip
             text="Vous pouvez rechercher les œuvres/auteurs de votre choix et les ajouter à votre bibliothèque."
             stepName="searchButton"
             placement="bottom"
           >
-            <TouchableOpacity
-              style={styles.headerButton}
+            <IconButton
+              icon={<Search size={20} color={colors.textSecondary} />}
+              variant="outline"
+              size="md"
               onPress={() => router.navigate('/search')}
-              accessible={true}
+              style={{ width: 36, height: 36, borderRadius: 8, backgroundColor: colors.surface }}
               accessibilityLabel="Rechercher"
-              accessibilityRole="button"
               testID="search-btn"
-            >
-              <Search size={20} color={colors.textSecondary} />
-            </TouchableOpacity>
+            />
           </InteractiveTooltip>
-          <TouchableOpacity
-            style={styles.headerButton}
+          <IconButton
+            icon={<Filter size={20} color={activeFilters.length > 0 ? colors.primary : colors.textSecondary} />}
+            variant="outline"
+            size="md"
             onPress={() => { setTempFilters([...activeFilters]); setFilterModalVisible(true); }}
-            accessible={true}
+            style={{ width: 36, height: 36, borderRadius: 8, backgroundColor: colors.surface }}
             accessibilityLabel="Filtrer"
-            accessibilityRole="button"
             testID="filter-btn"
-          >
-            <Filter size={20} color={activeFilters.length > 0 ? colors.primary : colors.textSecondary} />
-          </TouchableOpacity>
+          />
         </View>
       </View>
 
@@ -831,7 +885,30 @@ export default function MyQuotesScreen() {
                 setSelectedStatus={setSelectedStatus}
               />
             }
-            ListEmptyComponent={<Text style={styles.emptyStateText}>Aucun livre à afficher avec ces filtres.</Text>}
+            ListEmptyComponent={
+              <EmptyStateView
+                icon={hasActiveBookFilters ? <Filter size={32} color={colors.primary} /> : <BookIcon size={32} color={colors.primary} />}
+                title={hasActiveBookFilters ? "Aucun livre trouvé" : "Vos étagères sont vides"}
+                description={
+                  hasActiveBookFilters
+                    ? "Aucun livre ne correspond aux filtres ou au statut de lecture sélectionné."
+                    : "Ajoutez un livre ou une première citation pour créer votre bibliothèque numérique."
+                }
+                buttonLabel={hasActiveBookFilters ? "Réinitialiser les filtres" : "+ Ajouter un livre"}
+                onButtonPress={hasActiveBookFilters ? () => { resetFilters(); setSelectedStatus('ALL'); } : () => router.push({ pathname: '/search', params: { tab: 'books' } })}
+                styles={styles}
+              />
+            }
+            ListFooterComponent={
+              filteredBooksByStatus.length > 0 ? (
+                <AddFooterCard
+                  label="Ajouter un livre"
+                  icon={<Plus size={22} color={colors.primary} />}
+                  onPress={() => router.push({ pathname: '/search', params: { tab: 'books' } })}
+                  styles={styles}
+                />
+              ) : null
+            }
             refreshControl={
               <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} colors={[colors.primary]} />
             }
@@ -859,7 +936,30 @@ export default function MyQuotesScreen() {
                 setSelectedStatus={setSelectedStatus}
               />
             }
-            ListEmptyComponent={<Text style={styles.emptyStateText}>Aucun auteur à afficher avec ces filtres.</Text>}
+            ListEmptyComponent={
+              <EmptyStateView
+                icon={hasActiveAuthorFilters ? <Filter size={32} color={colors.primary} /> : <Users size={32} color={colors.primary} />}
+                title={hasActiveAuthorFilters ? "Aucun auteur trouvé" : "Votre panthéon d'auteurs est vide"}
+                description={
+                  hasActiveAuthorFilters
+                    ? "Aucun auteur ne correspond à vos critères de filtre actuels."
+                    : "Vos auteurs favoris s'afficheront automatiquement ici dès que vous ajouterez des livres et des citations."
+                }
+                buttonLabel={hasActiveAuthorFilters ? "Réinitialiser les filtres" : "+ Ajouter un auteur"}
+                onButtonPress={hasActiveAuthorFilters ? resetFilters : () => router.push({ pathname: '/search', params: { tab: 'authors' } })}
+                styles={styles}
+              />
+            }
+            ListFooterComponent={
+              authorsData.length > 0 ? (
+                <AddFooterCard
+                  label="Ajouter un auteur"
+                  icon={<Plus size={22} color={colors.primary} />}
+                  onPress={() => router.push({ pathname: '/search', params: { tab: 'authors' } })}
+                  styles={styles}
+                />
+              ) : null
+            }
             refreshControl={
               <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} colors={[colors.primary]} />
             }
@@ -887,7 +987,30 @@ export default function MyQuotesScreen() {
                 setSelectedStatus={setSelectedStatus}
               />
             }
-            ListEmptyComponent={<Text style={styles.emptyStateText}>Aucun thème à afficher avec ces filtres.</Text>}
+            ListEmptyComponent={
+              <EmptyStateView
+                icon={hasActiveThemeFilters ? <Filter size={32} color={colors.primary} /> : <Hash size={32} color={colors.primary} />}
+                title={hasActiveThemeFilters ? "Aucun thème trouvé" : "Aucun thème répertorié"}
+                description={
+                  hasActiveThemeFilters
+                    ? "Aucun thème ne correspond aux filtres sélectionnés."
+                    : "Associez des thèmes à vos citations (philosophie, amour, science...) pour les retrouver facilement regroupées ici."
+                }
+                buttonLabel={hasActiveThemeFilters ? "Réinitialiser les filtres" : "+ Ajouter une citation"}
+                onButtonPress={hasActiveThemeFilters ? resetFilters : () => setShowAddMenu(true)}
+                styles={styles}
+              />
+            }
+            ListFooterComponent={
+              themes.length > 0 ? (
+                <AddFooterCard
+                  label="Ajouter une citation"
+                  icon={<Plus size={22} color={colors.primary} />}
+                  onPress={() => setShowAddMenu(true)}
+                  styles={styles}
+                />
+              ) : null
+            }
             refreshControl={
               <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} colors={[colors.primary]} />
             }
@@ -919,11 +1042,65 @@ export default function MyQuotesScreen() {
               />
             }
             ListEmptyComponent={
-              <Text style={styles.emptyStateText}>
-                {myQuotes.length === 0
-                  ? "Ajoute une citation pour la voir ici."
-                  : "Aucune citation à afficher avec ces filtres."}
-              </Text>
+              (() => {
+                if (activeFilters.length > 0) {
+                  return (
+                    <EmptyStateView
+                      icon={<Filter size={32} color={colors.primary} />}
+                      title="Aucune citation trouvée"
+                      description="Aucune citation ne correspond aux filtres sélectionnés."
+                      buttonLabel="Réinitialiser les filtres"
+                      onButtonPress={() => resetFilters()}
+                      styles={styles}
+                    />
+                  );
+                }
+
+                if (quoteSubFilter === 'SAVED') {
+                  return (
+                    <EmptyStateView
+                      icon={<Bookmark size={32} color={colors.primary} />}
+                      title="Aucune citation enregistrée"
+                      description="Enregistrez des citations partagées par d'autres utilisateurs depuis le fil d'actualités pour les retrouver ici."
+                      styles={styles}
+                    />
+                  );
+                }
+
+                if (quoteSubFilter === 'PUBLISHED') {
+                  return (
+                    <EmptyStateView
+                      icon={<QuoteIcon size={32} color={colors.primary} />}
+                      title="Aucune citation publiée"
+                      description="Vous n'avez pas encore publié de citations. Scannez ou ajoutez vos propres citations pour créer votre collection."
+                      buttonLabel="+ Ajouter une citation"
+                      onButtonPress={() => setShowAddMenu(true)}
+                      styles={styles}
+                    />
+                  );
+                }
+
+                return (
+                  <EmptyStateView
+                    icon={<QuoteIcon size={32} color={colors.primary} />}
+                    title="Votre carnet est encore vierge"
+                    description="Scannez un extrait de livre ou créez manuellement votre première citation pour lancer votre collection."
+                    buttonLabel="+ Ajouter une citation"
+                    onButtonPress={() => setShowAddMenu(true)}
+                    styles={styles}
+                  />
+                );
+              })()
+            }
+            ListFooterComponent={
+              quotesToDisplay.length > 0 ? (
+                <AddFooterCard
+                  label="Ajouter une citation"
+                  icon={<Plus size={22} color={colors.primary} />}
+                  onPress={() => setShowAddMenu(true)}
+                  styles={styles}
+                />
+              ) : null
             }
             refreshControl={
               <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} colors={[colors.primary]} />
@@ -968,15 +1145,43 @@ export default function MyQuotesScreen() {
       <SimpleScanModal
         visible={showSimpleScanModal}
         onClose={() => setShowSimpleScanModal(false)}
-        onSuccess={(text) => {
+        onSuccess={(result) => {
           setShowSimpleScanModal(false);
-          setScannedText(text);
           setEditingQuote(null);
           setTimeout(() => {
-            setShowManualQuoteModal(true);
+            setActiveScanResult(result);
           }, Platform.OS === 'ios' ? 350 : 50);
         }}
       />
+
+      <Modal
+        visible={!!activeScanResult}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setActiveScanResult(null)}
+      >
+        {activeScanResult && (
+          <ScanWorkflow
+            photo={activeScanResult.photo}
+            ocrElements={activeScanResult.ocrElements}
+            ocrBlocks={activeScanResult.ocrBlocks}
+            onReset={() => setActiveScanResult(null)}
+            normalizedSize={activeScanResult.normalizedSize}
+            onSave={async (text, book, author) => {
+              try {
+                await handleConfirmSave(text, book || '', author || '', {
+                  isFromScanner: false,
+                });
+                setActiveScanResult(null);
+                scrollToQuotesTop();
+                return { success: true };
+              } catch (e) {
+                return { success: false, error: e instanceof Error ? e.message : String(e) };
+              }
+            }}
+          />
+        )}
+      </Modal>
 
       <QuoteActionModal
         visible={!!actionMenuQuote}
@@ -1092,37 +1297,19 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     borderRadius: 8,
     backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.surfaceHighlight,
+    borderColor: colors.border,
     justifyContent: 'center',
     alignItems: 'center',
   },
   stats: {
     flexDirection: 'row',
-    padding: 16,
-    paddingBottom: 4,
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    paddingBottom: 8,
     gap: 12,
-  },
-  statItem: {
-    flex: 1,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.surfaceHighlight,
-    borderRadius: 12,
-    padding: 12,
-    alignItems: 'center',
-  },
-  statItemActive: {
-    borderColor: colors.primary,
-    backgroundColor: colors.primaryLight,
-  },
-  statValue: {
-    fontSize: 18,
-    color: colors.primary,
-  },
-  statLabel: {
-    fontSize: 12,
-    color: colors.textSecondary,
-    marginTop: 4,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+    marginBottom: 0,
   },
   scrollView: {
     flex: 1,
@@ -1183,6 +1370,79 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   statusFilterTextActive: {
     color: colors.primary,
+  },
+  emptyStateContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 32,
+    paddingVertical: 48,
+    marginTop: 20,
+  },
+  emptyStateIconContainer: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: colors.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16,
+  },
+  emptyStateTitle: {
+    fontSize: defaultTokens.typography.fontSize.heading,
+    lineHeight: defaultTokens.typography.lineHeight.heading,
+    fontFamily: defaultTokens.typography.fontFamily.display,
+    fontWeight: '700',
+    color: colors.text,
+    textAlign: 'center',
+    marginBottom: 8,
+  },
+  emptyStateDescription: {
+    fontSize: 14,
+    color: colors.textSecondary,
+    textAlign: 'center',
+    lineHeight: 20,
+    marginBottom: 20,
+  },
+  emptyStateButton: {
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderRadius: 24,
+    backgroundColor: colors.primary,
+  },
+  emptyStateButtonText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  addFooterCard: {
+    marginHorizontal: 16,
+    marginTop: 16,
+    marginBottom: 40,
+    paddingVertical: 14,
+    paddingHorizontal: 20,
+    minHeight: 76,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: colors.border,
+    borderStyle: 'dashed',
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addFooterIconContainer: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: colors.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 6,
+  },
+  addFooterLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.textSecondary,
+    textAlign: 'center',
   },
   emptyStateText: {
     color: colors.textSecondary,

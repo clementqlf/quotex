@@ -1,10 +1,10 @@
 import { useAuth } from '@/src/app/providers/AuthContext';
 import { useTheme } from '@/src/app/providers/ThemeContext';
+import { AppText, Avatar } from '@/src/shared/ui';
 import { User as UserType } from '@/src/shared/api/types';
-import { UserAvatar } from '@/src/entities/user/ui/UserAvatar';
 import { UGCModerationService } from '@/src/shared/api/UGCModerationService';
 import { useSmartNavigation } from '@/src/shared/navigation/useSmartNavigation';
-import { ThemeColors } from '@/src/shared/theme';
+import { ThemeColors, tokens as defaultTokens } from '@/src/shared/theme';
 import {
   useReviewsByBookId,
   useCreateReview,
@@ -14,7 +14,8 @@ import {
 import type { Review } from '../model/Review';
 import { MoreHorizontal, Send, Star, Trash2, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Alert, Modal, ScrollView, StyleSheet, TextInput, TouchableOpacity, View } from 'react-native';
+import { BlockWrapper } from '@/src/shared/ui/blocks/BlockWrapper';
 
 interface ReviewBlockProps {
     bookId: number;
@@ -23,10 +24,9 @@ interface ReviewBlockProps {
 }
 
 const ReviewBlockUI: React.FC<ReviewBlockProps> = ({ bookId, onRemove, onReviewAdded }) => {
-    const { colors } = useTheme();
-    const styles = useMemo(() => createStyles(colors), [colors]);
+    const { colors, tokens = defaultTokens } = useTheme();
+    const styles = useMemo(() => createStyles(colors, tokens), [colors, tokens]);
 
-    // Utilisation des hooks TanStack Query pour la gestion des reviews
     const { data: fetchedReviews, refetch } = useReviewsByBookId(bookId);
     const createReviewMutation = useCreateReview();
     const updateReviewMutation = useUpdateReview();
@@ -38,15 +38,11 @@ const ReviewBlockUI: React.FC<ReviewBlockProps> = ({ bookId, onRemove, onReviewA
     const { user } = useAuth();
     const { navigateToUserProfile } = useSmartNavigation();
 
-    // Appliquer le filtrage des reviews (bloquées/signalées) côté client
     const [reviews, setReviews] = useState<Review[]>([]);
 
-    // Charger et filtrer les reviews au démarrage ou quand fetchedReviews change
     useEffect(() => {
       const loadAndFilterReviews = async () => {
         if (!fetchedReviews) return;
-        
-        console.log(`[ReviewBlock] Fetched ${fetchedReviews.length} reviews`);
         
         const blockedUsers = await UGCModerationService.getBlockedUsers();
         const reportedReviews = await UGCModerationService.getReportedReviews();
@@ -82,7 +78,6 @@ const ReviewBlockUI: React.FC<ReviewBlockProps> = ({ bookId, onRemove, onReviewA
         setComment(myReview?.comment || '');
     }
 
-    // Recharger les reviews après une modification
     const reloadReviews = useCallback(async () => {
         try {
             await refetch();
@@ -92,7 +87,6 @@ const ReviewBlockUI: React.FC<ReviewBlockProps> = ({ bookId, onRemove, onReviewA
         }
     }, [refetch]);
 
-    // Charger initialement les reviews
     useEffect(() => {
         if (bookId) {
             refetch();
@@ -112,7 +106,7 @@ const ReviewBlockUI: React.FC<ReviewBlockProps> = ({ bookId, onRemove, onReviewA
                     onPress: async () => {
                         await UGCModerationService.reportReview(reviewId);
                         Alert.alert("Succès", "Cet avis a été signalé et masqué.");
-                        await reloadReviews(); // Reload to apply filters
+                        await reloadReviews();
                     }
                 }
             ]
@@ -132,7 +126,7 @@ const ReviewBlockUI: React.FC<ReviewBlockProps> = ({ bookId, onRemove, onReviewA
                     onPress: async () => {
                         await UGCModerationService.blockUser(userId);
                         Alert.alert("Succès", "Utilisateur bloqué. Ses avis seront masqués.");
-                        await reloadReviews(); // Reload to apply filters
+                        await reloadReviews();
                     }
                 }
             ]
@@ -141,7 +135,7 @@ const ReviewBlockUI: React.FC<ReviewBlockProps> = ({ bookId, onRemove, onReviewA
 
     const handleUserPress = (reviewUser: UserType) => {
         if (reviewUser && reviewUser.username) {
-            setAllReviewsVisible(false); // Close modal if open
+            setAllReviewsVisible(false);
             navigateToUserProfile(reviewUser.username);
         }
     };
@@ -236,16 +230,10 @@ const ReviewBlockUI: React.FC<ReviewBlockProps> = ({ bookId, onRemove, onReviewA
     };
 
     return (
-        <View style={styles.removableWrapper}>
-            <View style={styles.section}>
-                <View style={styles.sectionHeader}>
-                    <Star size={16} color={colors.primary} />
-                    <Text style={styles.sectionTitle}>Avis & Commentaires</Text>
-                </View>
-
-                {/* User Rating input */}
+        <>
+            <BlockWrapper blockKey="reviews" onRemove={onRemove}>
                 <View style={styles.userRatingContainer}>
-                    <Text style={styles.subTitle}>Votre note</Text>
+                    <AppText style={styles.subTitle}>Votre note</AppText>
                     <View style={styles.starRow}>
                         {[1, 2, 3, 4, 5].map((star) => (
                             <TouchableOpacity
@@ -266,7 +254,6 @@ const ReviewBlockUI: React.FC<ReviewBlockProps> = ({ bookId, onRemove, onReviewA
                     </View>
                 </View>
 
-                {/* User Comment input */}
                 <View style={styles.commentInputContainer}>
                     <TextInput
                         style={styles.commentInput}
@@ -289,7 +276,7 @@ const ReviewBlockUI: React.FC<ReviewBlockProps> = ({ bookId, onRemove, onReviewA
                             testID="publish-review-button"
                         >
                             <Send size={14} color="#FFF" />
-                            <Text style={styles.publishButtonText}>{myReview ? "Mettre à jour" : "Publier"}</Text>
+                            <AppText style={styles.publishButtonText}>{myReview ? "Mettre à jour" : "Publier"}</AppText>
                         </TouchableOpacity>
                         {myReview && (
                             <TouchableOpacity
@@ -300,16 +287,15 @@ const ReviewBlockUI: React.FC<ReviewBlockProps> = ({ bookId, onRemove, onReviewA
                                 accessibilityRole="button"
                                 testID="delete-review-button"
                             >
-                                <Trash2 size={16} color={colors.warning} />
+                                <Trash2 size={16} color={colors.error} />
                             </TouchableOpacity>
                         )}
                     </View>
                 </View>
 
-                {/* Other reviews list */}
                 {communityReviews.length > 0 && (
                     <View style={styles.reviewsList}>
-                        <Text style={styles.subTitle}>Avis de la communauté</Text>
+                        <AppText style={styles.subTitle}>Avis de la communauté</AppText>
                         {communityReviews.slice(0, 2).map((review) => (
                             <View key={review.id} style={styles.reviewItem}>
                                 <View style={styles.reviewHeader}>
@@ -320,14 +306,14 @@ const ReviewBlockUI: React.FC<ReviewBlockProps> = ({ bookId, onRemove, onReviewA
                                         accessibilityLabel={`Profil de ${review.user?.name || 'l\'utilisateur'}`}
                                         accessibilityRole="button"
                                     >
-                                        <UserAvatar
+                                        <Avatar
                                             user={review.user}
                                             size={24}
                                             style={styles.reviewerAvatar}
                                         />
                                         <View>
-                                            <Text style={styles.reviewerName}>{review.user?.name || 'Utilisateur'}</Text>
-                                            <Text style={styles.reviewDate}>{new Date(review.createdAt).toLocaleDateString()}</Text>
+                                            <AppText style={styles.reviewerName}>{review.user?.name || 'Utilisateur'}</AppText>
+                                            <AppText style={styles.reviewDate}>{new Date(review.createdAt).toLocaleDateString()}</AppText>
                                         </View>
                                     </TouchableOpacity>
                                     <TouchableOpacity
@@ -345,7 +331,7 @@ const ReviewBlockUI: React.FC<ReviewBlockProps> = ({ bookId, onRemove, onReviewA
                                         <Star key={s} size={10} color={review.rating >= s ? colors.primary : colors.textTertiary} fill={review.rating >= s ? colors.primary : "none"} />
                                     ))}
                                 </View>
-                                {review.comment && <Text style={styles.reviewComment}>{review.comment}</Text>}
+                                {review.comment && <AppText style={styles.reviewComment}>{review.comment}</AppText>}
                             </View>
                         ))}
                         {communityReviews.length > 2 && (
@@ -357,26 +343,13 @@ const ReviewBlockUI: React.FC<ReviewBlockProps> = ({ bookId, onRemove, onReviewA
                                 accessibilityRole="button"
                                 testID="see-all-reviews-button"
                             >
-                                <Text style={styles.seeAllReviewsText}>Voir les {communityReviews.length} avis</Text>
+                                <AppText style={styles.seeAllReviewsText}>Voir les {communityReviews.length} avis</AppText>
                             </TouchableOpacity>
                         )}
                     </View>
                 )}
-            </View>
-            {onRemove && (
-                <TouchableOpacity
-                    style={styles.removeButton}
-                    onPress={onRemove}
-                    accessible={true}
-                    accessibilityLabel="Enlever le bloc d'avis"
-                    accessibilityRole="button"
-                    testID="remove-review-block-button"
-                >
-                    <X size={14} color={colors.warning} />
-                </TouchableOpacity>
-            )}
+            </BlockWrapper>
 
-            {/* Full Screen Reviews Modal */}
             <Modal
                 visible={isAllReviewsVisible}
                 animationType="slide"
@@ -385,7 +358,7 @@ const ReviewBlockUI: React.FC<ReviewBlockProps> = ({ bookId, onRemove, onReviewA
             >
                 <View style={styles.modalContainer}>
                     <View style={styles.modalHeader}>
-                        <Text style={styles.modalTitle}>Avis ({communityReviews.length})</Text>
+                        <AppText style={styles.modalTitle}>Avis ({communityReviews.length})</AppText>
                         <TouchableOpacity
                             onPress={() => setAllReviewsVisible(false)}
                             style={styles.modalCloseButton}
@@ -402,14 +375,14 @@ const ReviewBlockUI: React.FC<ReviewBlockProps> = ({ bookId, onRemove, onReviewA
                             <View key={review.id} style={styles.modalReviewItem}>
                                 <View style={styles.reviewHeader}>
                                     <TouchableOpacity style={styles.reviewerInfo} onPress={() => handleUserPress(review.user)}>
-                                        <UserAvatar
+                                        <Avatar
                                             user={review.user}
                                             size={32}
                                             style={styles.reviewerAvatarLarge}
                                         />
                                         <View>
-                                            <Text style={styles.reviewerNameLarge}>{review.user?.name || 'Utilisateur'}</Text>
-                                            <Text style={styles.reviewDate}>{new Date(review.createdAt).toLocaleDateString()}</Text>
+                                            <AppText style={styles.reviewerNameLarge}>{review.user?.name || 'Utilisateur'}</AppText>
+                                            <AppText style={styles.reviewDate}>{new Date(review.createdAt).toLocaleDateString()}</AppText>
                                         </View>
                                     </TouchableOpacity>
                                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
@@ -423,13 +396,13 @@ const ReviewBlockUI: React.FC<ReviewBlockProps> = ({ bookId, onRemove, onReviewA
                                         </TouchableOpacity>
                                     </View>
                                 </View>
-                                {review.comment && <Text style={styles.reviewCommentLarge}>{review.comment}</Text>}
+                                {review.comment && <AppText style={styles.reviewCommentLarge}>{review.comment}</AppText>}
                             </View>
                         ))}
                     </ScrollView>
                 </View>
             </Modal>
-        </View>
+        </>
     );
 };
 
@@ -439,64 +412,30 @@ const ReviewBlock = React.memo(ReviewBlockUI, (prevProps, nextProps) => {
 
 export default ReviewBlock;
 
-const createStyles = (colors: ThemeColors) => StyleSheet.create({
-    section: {
-        backgroundColor: colors.surface,
-        borderWidth: 1,
-        borderColor: colors.surfaceHighlight,
-        borderRadius: 16,
-        padding: 16,
-        marginBottom: 16,
-    },
-    sectionHeader: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-        marginBottom: 12,
-    },
-    sectionTitle: {
-        fontSize: 14,
-        fontWeight: '600',
-        color: colors.text,
-    },
-    removableWrapper: {
-        position: 'relative',
-    },
-    removeButton: {
-        position: 'absolute',
-        top: 8,
-        right: 8,
-        width: 28,
-        height: 28,
-        borderRadius: 14,
-        backgroundColor: colors.surfaceHighlight,
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 10,
-    },
+const createStyles = (colors: ThemeColors, tokens: any) => StyleSheet.create({
     userRatingContainer: {
-        marginBottom: 16,
+        marginBottom: tokens.spacing.md,
     },
     subTitle: {
-        fontSize: 12,
+        fontSize: tokens.typography.fontSize.xs,
         color: colors.textSecondary,
-        marginBottom: 8,
-        fontWeight: '500',
+        marginBottom: tokens.spacing.sm,
+        fontWeight: tokens.typography.fontWeight.medium,
     },
     starRow: {
         flexDirection: 'row',
-        gap: 12,
+        gap: tokens.spacing.sm + 4,
     },
     commentInputContainer: {
-        gap: 12,
-        marginBottom: 16,
+        gap: tokens.spacing.sm + 4,
+        marginBottom: tokens.spacing.md,
     },
     commentInput: {
         backgroundColor: colors.inputBackground,
         borderWidth: 1,
         borderColor: colors.surfaceHighlight,
-        borderRadius: 12,
-        padding: 12,
+        borderRadius: tokens.radii.md,
+        padding: tokens.spacing.sm + 4,
         color: colors.inputText,
         minHeight: 80,
         textAlignVertical: 'top',
@@ -506,36 +445,36 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: 12,
-        borderRadius: 8,
-        gap: 8,
+        padding: tokens.spacing.sm + 4,
+        borderRadius: tokens.radii.sm,
+        gap: tokens.spacing.sm,
     },
     publishButtonText: {
-        color: '#FFF', // Primary button text usually white
-        fontWeight: '600',
-        fontSize: 14,
+        color: '#FFF',
+        fontWeight: tokens.typography.fontWeight.semibold,
+        fontSize: tokens.typography.fontSize.sm,
     },
     reviewsList: {
-        gap: 12,
+        gap: tokens.spacing.sm + 4,
         borderTopWidth: 1,
         borderTopColor: colors.surfaceHighlight,
-        paddingTop: 16,
+        paddingTop: tokens.spacing.md,
     },
     reviewItem: {
         backgroundColor: colors.surfaceHighlight,
-        borderRadius: 12,
-        padding: 12,
+        borderRadius: tokens.radii.md,
+        padding: tokens.spacing.sm + 4,
     },
     reviewHeader: {
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'flex-start',
-        marginBottom: 8,
+        marginBottom: tokens.spacing.sm,
     },
     reviewerInfo: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 8,
+        gap: tokens.spacing.sm,
     },
     reviewerAvatar: {
         width: 24,
@@ -543,12 +482,12 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
         borderRadius: 12,
     },
     reviewerName: {
-        fontSize: 13,
+        fontSize: tokens.typography.fontSize.xs + 1,
         color: colors.text,
-        fontWeight: '500',
+        fontWeight: tokens.typography.fontWeight.medium,
     },
     reviewDate: {
-        fontSize: 11,
+        fontSize: tokens.typography.fontSize.xs - 1,
         color: colors.textTertiary,
     },
     reviewRating: {
@@ -556,18 +495,18 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
         gap: 2,
     },
     reviewComment: {
-        fontSize: 13,
+        fontSize: tokens.typography.fontSize.xs + 1,
         color: colors.textSecondary,
-        lineHeight: 20,
+        lineHeight: tokens.typography.lineHeight.sm,
     },
     seeAllReviewsButton: {
         alignItems: 'center',
-        marginTop: 8,
+        marginTop: tokens.spacing.sm,
     },
     seeAllReviewsText: {
         color: colors.primary,
-        fontSize: 13,
-        fontWeight: '500',
+        fontSize: tokens.typography.fontSize.xs + 1,
+        fontWeight: tokens.typography.fontWeight.medium,
     },
     modalContainer: {
         flex: 1,
@@ -577,26 +516,26 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
-        padding: 16,
+        padding: tokens.spacing.md,
         borderBottomWidth: 1,
         borderBottomColor: colors.border,
     },
     modalTitle: {
-        fontSize: 18,
-        fontWeight: '600',
+        fontSize: tokens.typography.fontSize.lg,
+        fontWeight: tokens.typography.fontWeight.semibold,
         color: colors.text,
     },
     modalCloseButton: {
-        padding: 4,
+        padding: tokens.spacing.xs,
     },
     modalContent: {
-        padding: 16,
-        gap: 16,
+        padding: tokens.spacing.md,
+        gap: tokens.spacing.md,
     },
     modalReviewItem: {
         backgroundColor: colors.surfaceHighlight,
-        borderRadius: 12,
-        padding: 16,
+        borderRadius: tokens.radii.md,
+        padding: tokens.spacing.md,
     },
     reviewerAvatarLarge: {
         width: 32,
@@ -604,14 +543,14 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
         borderRadius: 16,
     },
     reviewerNameLarge: {
-        fontSize: 14,
+        fontSize: tokens.typography.fontSize.sm,
         color: colors.text,
-        fontWeight: '500',
+        fontWeight: tokens.typography.fontWeight.medium,
     },
     reviewCommentLarge: {
-        fontSize: 14,
+        fontSize: tokens.typography.fontSize.sm,
         color: colors.textSecondary,
-        lineHeight: 22,
-        marginTop: 8,
+        lineHeight: tokens.typography.lineHeight.md - 2,
+        marginTop: tokens.spacing.sm,
     },
 });

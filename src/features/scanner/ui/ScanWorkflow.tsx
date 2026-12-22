@@ -1,13 +1,15 @@
 /* eslint-disable react-hooks/refs */
 import { TextBlock, TextElement } from '@react-native-ml-kit/text-recognition';
-import { Bug, Eraser, Trash2 } from 'lucide-react-native';
+import { AppText } from '@/src/shared/ui';
+import { Bug, Eraser, RotateCcw } from 'lucide-react-native';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  Animated,
   Image,
   PanResponder,
+  ScrollView,
   StyleSheet,
-  Text,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -28,6 +30,8 @@ type ScanWorkflowProps = {
   isGallery?: boolean;
   normalizedSize?: { width: number; height: number } | null;
   onSave?: (text: string, book?: string | null, author?: string | null) => Promise<{ success: boolean; error?: string }>;
+  initialBook?: string;
+  initialAuthor?: string;
 };
 
 /**
@@ -292,6 +296,9 @@ const useScanWorkflowLogic = (
 };
 
 
+const COLLAPSED_HEIGHT = 100;
+const EXPANDED_HEIGHT = 300;
+
 const ScanWorkflow: React.FC<ScanWorkflowProps> = (props) => {
   const {
     isDevMode,
@@ -300,7 +307,6 @@ const ScanWorkflow: React.FC<ScanWorkflowProps> = (props) => {
     setViewportSize,
     showPreviewModal,
     setShowPreviewModal,
-    copied,
     words,
     selectionRange,
     scannedText,
@@ -313,7 +319,6 @@ const ScanWorkflow: React.FC<ScanWorkflowProps> = (props) => {
     endPinResponder,
     pinsGeometry,
     handleClearSelection,
-    handleCopy,
     handleSaveQuote,
     handleConfirmSave,
     handleSelectAll,
@@ -326,6 +331,116 @@ const ScanWorkflow: React.FC<ScanWorkflowProps> = (props) => {
     props.normalizedSize,
     props.onSave
   );
+
+  const [isExpanded, setIsExpanded] = useState(false);
+  const isExpandedRef = useRef(false);
+  const scrollOffset = useRef(0);
+  const cardHeight = useRef(new Animated.Value(COLLAPSED_HEIGHT)).current;
+  const startHeight = useRef(COLLAPSED_HEIGHT);
+
+  React.useEffect(() => {
+    isExpandedRef.current = isExpanded;
+  }, [isExpanded]);
+
+  const expandCard = useCallback(() => {
+    setIsExpanded(true);
+    isExpandedRef.current = true;
+    Animated.spring(cardHeight, {
+      toValue: EXPANDED_HEIGHT,
+      useNativeDriver: false,
+      friction: 8,
+      tension: 50,
+    }).start();
+  }, [cardHeight]);
+
+  const collapseCard = useCallback(() => {
+    setIsExpanded(false);
+    isExpandedRef.current = false;
+    Animated.spring(cardHeight, {
+      toValue: COLLAPSED_HEIGHT,
+      useNativeDriver: false,
+      friction: 8,
+      tension: 50,
+    }).start();
+  }, [cardHeight]);
+
+  if (!scannedText && isExpanded) {
+    setIsExpanded(false);
+    isExpandedRef.current = false;
+    cardHeight.setValue(COLLAPSED_HEIGHT);
+  }
+
+  const cardPanResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponder: (evt, gestureState) => {
+        const isExp = isExpandedRef.current;
+        if (!isExp) {
+          return gestureState.dy < -10 && Math.abs(gestureState.dx) < 20;
+        }
+        return gestureState.dy > 10 && Math.abs(gestureState.dx) < 20 && scrollOffset.current <= 0;
+      },
+      onPanResponderGrant: () => {
+        startHeight.current = isExpandedRef.current ? EXPANDED_HEIGHT : COLLAPSED_HEIGHT;
+      },
+      onPanResponderMove: (evt, gestureState) => {
+        const newHeight = startHeight.current - gestureState.dy;
+        const clampedHeight = Math.min(Math.max(newHeight, COLLAPSED_HEIGHT), EXPANDED_HEIGHT);
+        cardHeight.setValue(clampedHeight);
+      },
+      onPanResponderRelease: (evt, gestureState) => {
+        const currentHeight = startHeight.current - gestureState.dy;
+        const threshold = (COLLAPSED_HEIGHT + EXPANDED_HEIGHT) / 2;
+
+        if (gestureState.vy < -0.5) {
+          expandCard();
+        } else if (gestureState.vy > 0.5) {
+          collapseCard();
+        } else if (currentHeight > threshold) {
+          expandCard();
+        } else {
+          collapseCard();
+        }
+      },
+    })
+  ).current;
+
+  const handlePanResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onPanResponderGrant: () => {
+        startHeight.current = isExpandedRef.current ? EXPANDED_HEIGHT : COLLAPSED_HEIGHT;
+      },
+      onPanResponderMove: (evt, gestureState) => {
+        const newHeight = startHeight.current - gestureState.dy;
+        const clampedHeight = Math.min(Math.max(newHeight, COLLAPSED_HEIGHT), EXPANDED_HEIGHT);
+        cardHeight.setValue(clampedHeight);
+      },
+      onPanResponderRelease: (evt, gestureState) => {
+        const currentHeight = startHeight.current - gestureState.dy;
+        const threshold = (COLLAPSED_HEIGHT + EXPANDED_HEIGHT) / 2;
+
+        const isTap = Math.abs(gestureState.dy) < 5 && Math.abs(gestureState.dx) < 5;
+        if (isTap) {
+          if (isExpandedRef.current) {
+            collapseCard();
+          } else {
+            expandCard();
+          }
+        } else {
+          if (gestureState.vy < -0.5) {
+            expandCard();
+          } else if (gestureState.vy > 0.5) {
+            collapseCard();
+          } else if (currentHeight > threshold) {
+            expandCard();
+          } else {
+            collapseCard();
+          }
+        }
+      },
+    })
+  ).current;
 
   return (
     <>
@@ -403,6 +518,7 @@ const ScanWorkflow: React.FC<ScanWorkflowProps> = (props) => {
           {/* 1. Gesture overlay covers exactly the displayed image area to receive background touches */}
           <View
             {...imagePanResponder.current.panHandlers}
+            pointerEvents={isExpanded ? 'none' : 'auto'}
             style={StyleSheet.absoluteFill}
           />
 
@@ -424,7 +540,7 @@ const ScanWorkflow: React.FC<ScanWorkflowProps> = (props) => {
                   alignItems: 'center',
                 }}
               >
-                <Text style={{ fontSize: 9, color: 'white', fontWeight: 'bold', backgroundColor: 'rgba(255,0,0,0.5)', padding: 1 }}>{w.index}</Text>
+                <AppText style={{ fontSize: 9, color: 'white', fontWeight: 'bold', backgroundColor: 'rgba(255,0,0,0.5)', padding: 1 }}>{w.index}</AppText>
               </View>
             ))}
 
@@ -516,7 +632,7 @@ const ScanWorkflow: React.FC<ScanWorkflowProps> = (props) => {
           {pinsGeometry && (
             <View
               {...startPinResponder.panHandlers}
-              pointerEvents={isEraserMode ? 'none' : 'auto'}
+              pointerEvents={(isEraserMode || isExpanded) ? 'none' : 'auto'}
               style={[
                 styles.grabberPin,
                 isDevMode && styles.devGrabberPin,
@@ -524,6 +640,7 @@ const ScanWorkflow: React.FC<ScanWorkflowProps> = (props) => {
                   left: pinsGeometry.startPin.left,
                   top: pinsGeometry.startPin.top,
                   height: pinsGeometry.startPin.height,
+                  opacity: isExpanded ? 0.3 : 1.0,
                 }
               ]}
             >
@@ -536,7 +653,7 @@ const ScanWorkflow: React.FC<ScanWorkflowProps> = (props) => {
           {pinsGeometry && (
             <View
               {...endPinResponder.panHandlers}
-              pointerEvents={isEraserMode ? 'none' : 'auto'}
+              pointerEvents={(isEraserMode || isExpanded) ? 'none' : 'auto'}
               style={[
                 styles.grabberPin,
                 isDevMode && styles.devGrabberPin,
@@ -544,6 +661,7 @@ const ScanWorkflow: React.FC<ScanWorkflowProps> = (props) => {
                   left: pinsGeometry.endPin.left,
                   top: pinsGeometry.endPin.top,
                   height: pinsGeometry.endPin.height,
+                  opacity: isExpanded ? 0.3 : 1.0,
                 }
               ]}
             >
@@ -557,12 +675,12 @@ const ScanWorkflow: React.FC<ScanWorkflowProps> = (props) => {
       {/* --- Dev Mode Overlay --- */}
       {isDevMode && (
         <View style={styles.devOverlay}>
-          <Text style={styles.devText}>=== DEV MODE ===</Text>
-          <Text style={styles.devText}>Photo: {props.photo.width}x{props.photo.height}</Text>
-          <Text style={styles.devText}>Scale: {imageDisplayInfo.scale.toFixed(3)}</Text>
-          <Text style={styles.devText}>Touch: {debugTouch ? `${Math.round(debugTouch.x)}, ${Math.round(debugTouch.y)}` : 'None'}</Text>
-          <Text style={styles.devText}>Selection: {selectionRange ? `[${selectionRange.start}, ${selectionRange.end}]` : 'None'}</Text>
-          <Text style={styles.devText}>Words Total: {words.length}</Text>
+          <AppText style={styles.devText}>=== DEV MODE ===</AppText>
+          <AppText style={styles.devText}>Photo: {props.photo.width}x{props.photo.height}</AppText>
+          <AppText style={styles.devText}>Scale: {imageDisplayInfo.scale.toFixed(3)}</AppText>
+          <AppText style={styles.devText}>Touch: {debugTouch ? `${Math.round(debugTouch.x)}, ${Math.round(debugTouch.y)}` : 'None'}</AppText>
+          <AppText style={styles.devText}>Selection: {selectionRange ? `[${selectionRange.start}, ${selectionRange.end}]` : 'None'}</AppText>
+          <AppText style={styles.devText}>Words Total: {words.length}</AppText>
         </View>
       )}
 
@@ -579,28 +697,52 @@ const ScanWorkflow: React.FC<ScanWorkflowProps> = (props) => {
       {/* Basic Prod UI */}
       {!isDevMode && (
         <View style={styles.resultInfoContainer}>
-          <Text style={styles.instructionText}>
+          <AppText style={styles.instructionText}>
             {isEraserMode
               ? "Touchez un mot sélectionné pour l'enlever"
               : scannedText
                 ? 'Ajustez avec les poignées'
                 : 'Appuyez sur un mot pour sélectionner'}
-          </Text>
+          </AppText>
         </View>
       )}
 
       {scannedText && !isDevMode ? (
-        <View style={styles.livePreviewCard}>
-          <Text style={styles.livePreviewHeader}>Texte sélectionné :</Text>
-          <Text style={styles.livePreviewText} numberOfLines={3} ellipsizeMode="tail">
-            {scannedText}
-          </Text>
-          <View style={styles.miniActionBar}>
-            <TouchableOpacity onPress={handleCopy}><Text style={styles.actionText}>{copied ? 'Copié' : 'Copier'}</Text></TouchableOpacity>
-            <View style={styles.separator} />
-            <TouchableOpacity onPress={handleSelectAll}><Text style={styles.actionText}>Tout Sélectionner</Text></TouchableOpacity>
+        <Animated.View 
+          {...cardPanResponder.panHandlers}
+          style={[styles.livePreviewCard, { height: cardHeight, overflow: 'hidden' }]}
+        >
+          <View {...handlePanResponder.panHandlers} style={styles.handleContainer}>
+            <View style={styles.handleBar} />
           </View>
-        </View>
+          {isExpanded ? (
+            <ScrollView 
+              style={styles.expandedTextScrollView} 
+              showsVerticalScrollIndicator={true}
+              onScroll={(event) => {
+                scrollOffset.current = event.nativeEvent.contentOffset.y;
+              }}
+              scrollEventThrottle={16}
+            >
+              <AppText style={styles.livePreviewText}>
+                {scannedText}
+              </AppText>
+            </ScrollView>
+          ) : (
+            <TouchableOpacity
+              activeOpacity={0.95}
+              onPress={expandCard}
+              style={styles.expandedTextScrollView}
+            >
+              <AppText style={styles.livePreviewText} numberOfLines={3} ellipsizeMode="tail">
+                {scannedText}
+              </AppText>
+            </TouchableOpacity>
+          )}
+          <View style={styles.miniActionBar}>
+            <TouchableOpacity onPress={handleSelectAll}><AppText style={styles.actionText}>Tout Sélectionner</AppText></TouchableOpacity>
+          </View>
+        </Animated.View>
       ) : null}
 
       <View style={styles.controls}>
@@ -613,17 +755,17 @@ const ScanWorkflow: React.FC<ScanWorkflowProps> = (props) => {
             accessibilityRole="button"
             testID="cancel-ocr-button"
           >
-            <Text style={styles.cancelButtonText}>Annuler</Text>
+            <AppText style={styles.cancelButtonText}>Annuler</AppText>
           </TouchableOpacity>
           <TouchableOpacity
-            style={styles.trashButton}
+            style={styles.resetButton}
             onPress={handleClearSelection}
             accessible={true}
             accessibilityLabel="Effacer la sélection"
             accessibilityRole="button"
             testID="clear-selection-button"
           >
-            <Trash2 size={20} color="#E5E7EB" />
+            <RotateCcw size={20} color="#E5E7EB" />
           </TouchableOpacity>
           <TouchableOpacity
             style={[
@@ -649,7 +791,7 @@ const ScanWorkflow: React.FC<ScanWorkflowProps> = (props) => {
             accessibilityRole="button"
             testID="save-ocr-button"
           >
-            <Text style={styles.saveButtonText}>Enregistrer</Text>
+            <AppText style={styles.saveButtonText}>Enregistrer</AppText>
           </TouchableOpacity>
         </View>
       </View>
@@ -659,6 +801,8 @@ const ScanWorkflow: React.FC<ScanWorkflowProps> = (props) => {
         onClose={() => setShowPreviewModal(false)}
         onConfirm={handleConfirmSave}
         scannedText={scannedText}
+        initialBook={props.initialBook}
+        initialAuthor={props.initialAuthor}
       />
     </>
   );
@@ -761,8 +905,28 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 14,
     paddingHorizontal: 16,
-    paddingVertical: 14,
+    paddingTop: 4,
+    paddingBottom: 14,
     zIndex: 110,
+  },
+  handleContainer: {
+    width: '100%',
+    height: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 0,
+    marginBottom: 0,
+  },
+  handleBar: {
+    width: 36,
+    height: 5,
+    borderRadius: 2.5,
+    backgroundColor: 'rgba(255, 255, 255, 0.25)',
+  },
+  expandedTextScrollView: {
+    flex: 1,
+    marginTop: -2,
+    marginBottom: 8,
   },
   livePreviewHeader: {
     color: '#20B8CD',
@@ -815,7 +979,7 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
   },
-  trashButton: {
+  resetButton: {
     width: 50,
     height: 50,
     borderRadius: 14,

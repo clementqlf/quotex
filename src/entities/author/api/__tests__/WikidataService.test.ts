@@ -49,7 +49,7 @@ describe('WikidataService', () => {
       const books = await service.getNotableWorks('Victor Hugo');
 
       expect(globalThis.fetch).toHaveBeenCalledWith(
-        expect.stringContaining('query.wikidata.org/sparql'),
+        expect.stringContaining('query-next.wikidata.org/sparql'),
         expect.objectContaining({
           headers: expect.objectContaining({
             'User-Agent': expect.any(String),

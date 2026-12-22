@@ -7,33 +7,37 @@ import BookCardItem from '@/src/entities/book/ui/BookCardItem';
 import { getAuthorName, getBookTitle, isUserQuote, STATUS_OPTIONS } from '@/src/shared/lib/dataHelpers';
 import { formatFlexibleDate } from '@/src/shared/lib/dateUtils';
 import { useSmartNavigation } from '@/src/shared/lib/hooks/useSmartNavigation';
-import { ThemeColors } from '@/src/shared/theme';
+import { ThemeColors, tokens as defaultTokens } from '@/src/shared/theme';
 import { FlashList } from '@shopify/flash-list';
+import { AppText as Text, Avatar, CounterTab } from '@/src/shared/ui';
 import { Image } from 'expo-image';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { DetailHeaderBar, DetailSectionGroup } from '@/src/shared/ui/details';
+import { useLocalSearchParams } from 'expo-router'; import { useRouter } from '@/src/shared/navigation/useRouter';
 import * as WebBrowser from 'expo-web-browser';
-import { Bookmark, BookOpen, Calendar, ChevronLeft, Globe, Share as ShareIcon, UserCheck, UserPlus, X } from 'lucide-react-native';
+import { Bookmark, Calendar, ChevronLeft, Globe, Share as ShareIcon, User, UserCheck, UserPlus, X } from 'lucide-react-native';
 import React, { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { authorService } from '@/src/entities/author/api/AuthorService';
 import { AuthorBlock } from '@/src/shared/ui/blocks/AuthorBlock';
 import { SavedQuotesBlock } from '@/src/shared/ui/blocks/SavedQuotesBlock';
+import { SimilarBlock } from '@/src/shared/ui/blocks/SimilarBlock';
+import { BlockWrapper } from '@/src/shared/ui/blocks/BlockWrapper';
 import { useQuoteCreationFlow } from '@/src/entities/quote/lib';
+import { useRealtimeAuthors } from '@/src/shared/lib/hooks/useRealtimeEntity';
 import {
   ActionSheetIOS,
-  ActivityIndicator,
   Alert,
   Modal,
   Platform,
+  RefreshControl,
   ScrollView,
   Share,
   StyleSheet,
-  Text,
   TouchableOpacity,
   View,
 } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export const AuthorSkeleton = ({ colors }: { colors: ThemeColors }) => {
   const opacity = useSharedValue(0.3);
@@ -53,117 +57,143 @@ export const AuthorSkeleton = ({ colors }: { colors: ThemeColors }) => {
   const animatedStyle = useAnimatedStyle(() => ({ opacity: opacity.value }));
 
   return (
-    <View style={{ flex: 1, padding: 16 }}>
-      <View style={{ alignItems: 'center', marginBottom: 24, marginTop: 16 }}>
-        <Animated.View style={[{ width: 100, height: 100, borderRadius: 50, backgroundColor: colors.surfaceHighlight, marginBottom: 12 }, animatedStyle]} />
-        <Animated.View style={[{ width: "50%", height: 26, borderRadius: 4, backgroundColor: colors.surfaceHighlight, marginBottom: 24 }, animatedStyle]} />
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
+      <Animated.View style={[{ width: '100%', aspectRatio: 1, backgroundColor: colors.surfaceHighlight }, animatedStyle]} />
+      <View style={{ flex: 1, marginTop: -60, borderTopLeftRadius: 28, borderTopRightRadius: 28, backgroundColor: colors.background, padding: 16 }}>
+        <Animated.View style={[{ width: 36, height: 4, borderRadius: 2, alignSelf: 'center', backgroundColor: colors.surfaceHighlight, marginBottom: 20 }, animatedStyle]} />
+        <Animated.View style={[{ width: '60%', height: 28, borderRadius: 6, alignSelf: 'center', backgroundColor: colors.surfaceHighlight, marginBottom: 16 }, animatedStyle]} />
+        <Animated.View style={[{ width: '100%', height: 120, borderRadius: 16, backgroundColor: colors.surfaceHighlight, marginBottom: 20 }, animatedStyle]} />
+        <Animated.View style={[{ width: '100%', height: 80, borderRadius: 16, backgroundColor: colors.surfaceHighlight, marginBottom: 20 }, animatedStyle]} />
       </View>
-
-      <Animated.View style={[{ width: "100%", height: 120, borderRadius: 16, backgroundColor: colors.surfaceHighlight, marginBottom: 24 }, animatedStyle]} />
-      <Animated.View style={[{ width: "100%", height: 80, borderRadius: 16, backgroundColor: colors.surfaceHighlight, marginBottom: 24 }, animatedStyle]} />
-
-      <View style={{ flexDirection: 'row', gap: 12, marginBottom: 24 }}>
-        <Animated.View style={[{ flex: 1, height: 80, borderRadius: 12, backgroundColor: colors.surfaceHighlight }, animatedStyle]} />
-        <Animated.View style={[{ flex: 1, height: 80, borderRadius: 12, backgroundColor: colors.surfaceHighlight }, animatedStyle]} />
-      </View>
-
-      <Animated.View style={[{ width: "40%", height: 20, borderRadius: 4, backgroundColor: colors.surfaceHighlight, marginBottom: 16 }, animatedStyle]} />
-      <Animated.View style={[{ width: '100%', height: 110, borderRadius: 12, backgroundColor: colors.surfaceHighlight, marginBottom: 12 }, animatedStyle]} />
-      <Animated.View style={[{ width: '100%', height: 110, borderRadius: 12, backgroundColor: colors.surfaceHighlight, marginBottom: 12 }, animatedStyle]} />
     </View>
   );
 };
 
 export default function AuthorDetailScreen() {
   const { user: currentUser } = useAuth();
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const { colors, tokens = defaultTokens } = useTheme();
+  const insets = useSafeAreaInsets();
+  const styles = useMemo(() => createStyles(colors, tokens), [colors, tokens]);
   const router = useRouter();
-  const { navigateToBook } = useSmartNavigation();
-  const params = useLocalSearchParams<{ author?: string; authorName?: string; inventaireUri?: string }>();
+  const { navigateToAuthor, navigateToAuthorWorks } = useSmartNavigation();
+  const params = useLocalSearchParams<{ author?: string; authorName?: string; authorId?: string; inventaireUri?: string }>();
   const author: Author | undefined = params.author ? JSON.parse(params.author as string) : undefined;
   const paramAuthorName = params.authorName;
   const nameToUse = author?.name || paramAuthorName;
 
   // Remplacement de useData() par les hooks spécifiques
   const { quotes } = useQuote();
-  const { books: allBooks, getBooksByAuthor, toggleSaveAuthor, importBook, toggleSaveBook, updateBookStatus } = useAuthor();
+  const { books: allBooks, getBooksByAuthor, resolveGoogleBook, toggleSaveAuthor, importBook, toggleSaveBook, updateBookStatus } = useAuthor();
   
   // Use TanStack Query for author data
-  const authorId = author?.id;
+  const authorId = author?.id || (params.authorId ? Number(params.authorId) : undefined);
   const authorNameForQuery = nameToUse;
   
-  const { data: authorInfo } = useQuery({
-    queryKey: ['author', authorId, authorNameForQuery],
+  const { data: authorInfo, isLoading: isLoadingAuthorInfo, refetch: refetchAuthor } = useQuery({
+    queryKey: ['author', authorId, authorNameForQuery, params.inventaireUri],
     queryFn: () => {
       if (authorId) {
         return authorService.getAuthorById(authorId);
       }
       if (authorNameForQuery) {
-        return authorService.getAuthorByName(authorNameForQuery);
+        return authorService.getAuthorByName(authorNameForQuery, params.inventaireUri);
       }
       return Promise.resolve(null);
     },
     enabled: !!authorId || !!authorNameForQuery,
-    staleTime: 5 * 60 * 1000
+    staleTime: 10 * 1000 // 10 seconds to allow rapid background updates to sync
   });
-  
-  const { data: authorBooks = [] } = useQuery({
-    queryKey: ['author-books', authorId, authorNameForQuery],
+  const resolvedAuthorId = authorInfo?.id || authorId;
+
+  // Use TanStack Query for all works (all books in DB for this author)
+  const { data: allWorks = [], isLoading: isLoadingAllWorks, refetch: refetchAllWorks } = useQuery({
+    queryKey: ['author-all-works', resolvedAuthorId, nameToUse],
+    queryFn: async () => {
+      if (!resolvedAuthorId || !nameToUse) throw new Error('Author ID or name missing');
+      return getBooksByAuthor(nameToUse, resolvedAuthorId);
+    },
+    enabled: !!resolvedAuthorId && !!nameToUse,
+    staleTime: 30 * 1000 // 30 seconds to be more reactive to database changes
+  });
+
+  const { data: authorBooks = [], refetch: refetchBooks } = useQuery({
+    queryKey: ['author-books', resolvedAuthorId],
     queryFn: () => {
-      if (authorId) {
-        return authorService.getBooksByAuthor(authorNameForQuery || '', authorId);
-      }
-      if (authorNameForQuery) {
-        return authorService.getBooksByAuthor(authorNameForQuery);
+      if (resolvedAuthorId) {
+        return authorService.getNotableWorks(resolvedAuthorId);
       }
       return Promise.resolve([]);
     },
-    enabled: !!authorNameForQuery,
-    staleTime: 5 * 60 * 1000
+    enabled: !!resolvedAuthorId,
+    staleTime: 10 * 1000
   });
   
   // Convert undefined to null for compatibility with existing code
   const resolvedAuthorInfo: Author | null = authorInfo ?? null;
-  const resolvedAuthorBooks: Book[] = authorBooks ?? [];
+  const resolvedAuthorBooks: Book[] = useMemo(() => authorBooks ?? [], [authorBooks]);
+  const notableWorks = useMemo(
+    () => {
+      const notable = resolvedAuthorBooks.filter((book) => book.isNotable);
+      if (notable.length > 0) {
+        return notable;
+      }
+      return allWorks.slice(0, 7);
+    },
+    [resolvedAuthorBooks, allWorks]
+  );
+
+  const enrichingAuthors = useMemo(() => {
+    if (!resolvedAuthorInfo) return [];
+    const needsEnrichment = !resolvedAuthorInfo.description || resolvedAuthorInfo.description.length < 200 || !resolvedAuthorInfo.image;
+    if (needsEnrichment || resolvedAuthorInfo.isEnriching) {
+      return [resolvedAuthorInfo];
+    }
+    return [];
+  }, [resolvedAuthorInfo]);
+
+  useRealtimeAuthors(enrichingAuthors, () => {
+    console.log('[Realtime] Author updated, refetching details...');
+    refetchAuthor();
+    refetchBooks();
+    refetchAllWorks();
+  });
   
+  const [isNavigationReady, setIsNavigationReady] = React.useState(false);
+  React.useEffect(() => {
+    const timer = setTimeout(() => {
+      setIsNavigationReady(true);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, []);
+
   // Combine loading states
-  const isLoadingAuthor = false;
+  const isParamsLoading = !isNavigationReady || (!authorId && !authorNameForQuery);
+  const isLoadingAuthor = isLoadingAuthorInfo || isLoadingAllWorks || isParamsLoading;
 
-
-
-
-  // New state for All Works Modal
-  const [showAllWorksModal, setShowAllWorksModal] = React.useState(false);
-  const [hasRenderedWorksModal, setHasRenderedWorksModal] = React.useState(false);
-  
   // New state for All Quotes Modal
   const [showAllQuotesModal, setShowAllQuotesModal] = React.useState(false);
   const [hasRenderedQuotesModal, setHasRenderedQuotesModal] = React.useState(false);
 
-  // Use TanStack Query for all works
-  const { data: allWorks = [], isLoading: isLoadingAllWorks } = useQuery({
-    queryKey: ['author-all-works', authorInfo?.id, nameToUse],
-    queryFn: async () => {
-      const currentAuthorId = authorInfo?.id;
-      if (!currentAuthorId || !nameToUse) throw new Error("Author ID or name missing");
-      return getBooksByAuthor(nameToUse, currentAuthorId);
-    },
-    enabled: showAllWorksModal && !!authorInfo?.id && !!nameToUse,
-    staleTime: 5 * 60 * 1000
-  });
+  const [refreshing, setRefreshing] = React.useState(false);
+  const onRefresh = React.useCallback(async () => {
+    setRefreshing(true);
+    await Promise.all([
+      refetchAuthor(),
+      refetchBooks(),
+      refetchAllWorks()
+    ]);
+    setRefreshing(false);
+  }, [refetchAuthor, refetchBooks, refetchAllWorks]);
 
   // Total books/works count computed during render
   const totalBooksCount = allWorks.length > 0 ? allWorks.length : resolvedAuthorBooks.length;
 
   const fetchAllWorks = async () => {
-    if (!nameToUse) return;
-    setHasRenderedWorksModal(true);
-    setShowAllWorksModal(true);
+    navigateToAuthorWorks(resolvedAuthorId, authorName, params.inventaireUri || author?.inventaireUri);
   };
 
-  const authorName = authorInfo?.name || nameToUse || 'Inconnu';
-  const authorImage = authorInfo?.image || 'https://images.unsplash.com/photo-1589998059171-988d887df646?w=400&h=400&fit=crop';
+  const authorName = authorInfo?.name || nameToUse || 'Auteur inconnu';
+  const authorImage = authorInfo?.image || null;
 
 
 
@@ -187,7 +217,6 @@ export default function AuthorDetailScreen() {
     const res = await toggleSaveAuthor(resolvedAuthorInfo.id);
     if (res) {
       // Note: resolvedAuthorInfo comes from useQuery, we can't modify it directly
-      // This would require using queryClient.setQueryData
     }
   };
 
@@ -196,7 +225,6 @@ export default function AuthorDetailScreen() {
     const res = await toggleSaveAuthor(resolvedAuthorInfo.id);
     if (res) {
       // Note: resolvedAuthorInfo comes from useQuery, we can't modify it directly
-      // This would require using queryClient.setQueryData
     }
   };
 
@@ -232,6 +260,7 @@ export default function AuthorDetailScreen() {
     try {
       const localBook = allBooks.find(b => 
         (book.inventaireUri && b.inventaireUri === book.inventaireUri) || 
+        (book.googleId && b.googleId === book.googleId) ||
         b.title.toLowerCase() === book.title.toLowerCase()
       );
 
@@ -246,10 +275,7 @@ export default function AuthorDetailScreen() {
           }).length;
 
           const performUnsave = async () => {
-            Promise.all([
-              toggleSaveBook(idToUnsave),
-              updateBookStatus(idToUnsave, null as any)
-            ]).catch(err => {
+            toggleSaveBook(idToUnsave).catch(err => {
               console.error('[AuthorDetail] Optimistic unsave failed:', err);
             });
             Alert.alert('Succès', `Le livre "${book.title}" a été retiré de votre bibliothèque.`);
@@ -272,15 +298,40 @@ export default function AuthorDetailScreen() {
       }
 
       if (!bookIdToSave) {
+        let googleId = book.googleId;
+        let isbn = book.isbn;
+        let cover = book.cover;
+        let description = book.description;
+        let year = book.year;
+        let pages = book.pages;
+
+        if (book.isExternal) {
+          try {
+            const resolved = await resolveGoogleBook(book.title, authorName);
+            if (resolved) {
+              googleId = resolved.googleId || googleId;
+              isbn = resolved.isbn || isbn;
+              cover = resolved.cover || cover;
+              description = resolved.description || description;
+              year = resolved.year || year;
+              pages = resolved.pages || pages;
+            }
+          } catch (e) {
+            console.warn('[AuthorDetail] Failed to resolve external book:', e);
+          }
+        }
+
         const importPayload = {
           title: book.title,
-          cover: book.cover,
-          description: book.description || '',
-          year: book.year || 0,
-          pages: book.pages || 0,
+          cover: cover,
+          description: description || '',
+          year: year || 0,
+          pages: pages || 0,
           genre: book.genre || 'Unknown',
           authors: book.authors || [authorName],
-          inventaireUri: book.inventaireUri,
+          inventaireUri: book.inventaireUri || (googleId ? `googlebooks:${googleId}` : undefined),
+          googleId: googleId,
+          isbn: isbn,
         };
 
         const imported = await importBook(importPayload);
@@ -307,11 +358,13 @@ export default function AuthorDetailScreen() {
     }
   };
 
+
   const handleOpenBookStatusMenu = async (book: any) => {
     let bookId = book.id;
 
     const localBook = allBooks.find(b => 
       (book.inventaireUri && b.inventaireUri === book.inventaireUri) || 
+      (book.googleId && b.googleId === book.googleId) ||
       b.title.toLowerCase() === book.title.toLowerCase()
     );
 
@@ -324,16 +377,41 @@ export default function AuthorDetailScreen() {
     const changeStatus = async (status: string) => {
       try {
         if (!bookId) {
+          let googleId = book.googleId;
+          let isbn = book.isbn;
+          let cover = book.cover;
+          let description = book.description;
+          let year = book.year;
+          let pages = book.pages;
+
+          if (book.isExternal) {
+            try {
+              const resolved = await resolveGoogleBook(book.title, authorName);
+              if (resolved) {
+                googleId = resolved.googleId || googleId;
+                isbn = resolved.isbn || isbn;
+                cover = resolved.cover || cover;
+                description = resolved.description || description;
+                year = resolved.year || year;
+                pages = resolved.pages || pages;
+              }
+            } catch (e) {
+              console.warn('[AuthorDetail] Failed to resolve external book:', e);
+            }
+          }
+
           const importPayload = {
             title: book.title,
-            cover: book.cover,
-            description: book.description || '',
-            year: book.year || 0,
-            pages: book.pages || 0,
+            cover: cover,
+            description: description || '',
+            year: year || 0,
+            pages: pages || 0,
             genre: book.genre || 'Unknown',
             authors: book.authors || [authorName],
-            inventaireUri: book.inventaireUri,
+            inventaireUri: book.inventaireUri || (googleId ? `googlebooks:${googleId}` : undefined),
             readingStatus: status,
+            googleId: googleId,
+            isbn: isbn,
           };
           const imported = await importBook(importPayload);
           if (imported && imported.id) {
@@ -392,60 +470,87 @@ export default function AuthorDetailScreen() {
 
   if (isLoadingAuthor) {
     return (
-      <SafeAreaView style={styles.safeArea}>
-        <View style={styles.container}>
-          <View style={styles.header}>
-            <TouchableOpacity
-              style={styles.backButton}
-              onPress={() => router.back()}
-            >
-              <ChevronLeft size={24} color={colors.text} />
-            </TouchableOpacity>
-            <Text style={styles.headerTitle} numberOfLines={1}>{authorName}</Text>
-            <View style={styles.headerActions} />
-          </View>
-          <AuthorSkeleton colors={colors} />
+      <View style={styles.container}>
+        <View style={[styles.floatingHeader, { paddingTop: Math.max(insets.top, 12) }]}>
+          <TouchableOpacity
+            style={styles.floatingHeaderButton}
+            onPress={() => router.back()}
+            activeOpacity={0.7}
+          >
+            <ChevronLeft size={24} color={colors.text} />
+          </TouchableOpacity>
         </View>
-      </SafeAreaView>
+        <AuthorSkeleton colors={colors} />
+      </View>
     );
   }
 
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <View style={styles.container}>
-        <View style={styles.header}>
+    <View style={styles.container}>
+      {/* Floating Header */}
+      <View style={[styles.floatingHeader, { paddingTop: Math.max(insets.top, 12) }]}>
+        <TouchableOpacity
+          style={styles.floatingHeaderButton}
+          onPress={() => router.back()}
+          activeOpacity={0.7}
+        >
+          <ChevronLeft size={24} color={colors.text} />
+        </TouchableOpacity>
+
+        <View style={styles.floatingHeaderRight}>
           <TouchableOpacity
-            style={styles.backButton}
-            onPress={() => router.back()}
+            style={styles.floatingHeaderButton}
+            onPress={handleShare}
+            activeOpacity={0.7}
           >
-            <ChevronLeft size={24} color={colors.text} />
+            <ShareIcon size={20} color={colors.text} />
           </TouchableOpacity>
-          <Text style={styles.headerTitle} numberOfLines={1}>{authorName}</Text>
-          <View style={styles.headerActions}>
-            <TouchableOpacity style={styles.headerButton} onPress={handleShare}>
-              <ShareIcon size={22} color={colors.text} />
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.saveButton, !canToggleSave && { opacity: 0.8 }]}
-              onPress={handleToggleSave}
-              disabled={!canToggleSave}
-            >
-              <Bookmark
-                size={24}
-                color={isSaved ? colors.primary : colors.text}
-                fill={isSaved ? colors.primary : 'none'}
-              />
-            </TouchableOpacity>
-          </View>
+
+          <TouchableOpacity
+            style={[styles.floatingHeaderButton, !canToggleSave && { opacity: 0.5 }]}
+            onPress={handleToggleSave}
+            disabled={!canToggleSave}
+            activeOpacity={0.7}
+          >
+            <Bookmark size={22} color={isSaved ? colors.primary : colors.text} fill={isSaved ? colors.primary : 'none'} />
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      <ScrollView
+        style={styles.content}
+        contentContainerStyle={styles.contentContainer}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={colors.primary}
+            colors={[colors.primary]}
+          />
+        }
+      >
+        {/* Hero Full Width Square Photo */}
+        <View style={styles.heroContainer}>
+          {authorImage ? (
+            <Image
+              source={{ uri: authorImage }}
+              style={styles.heroImage}
+              contentFit="cover"
+              transition={200}
+            />
+          ) : (
+            <View style={styles.heroPlaceholder}>
+              <User size={80} color={colors.textTertiary} />
+            </View>
+          )}
         </View>
 
-        <ScrollView
-          style={styles.content}
-          contentContainerStyle={styles.contentContainer}
-          showsVerticalScrollIndicator={false}
-        >
+        {/* Sheet Container overlapping lower part of photo */}
+        <View style={styles.sheetCard}>
+          <View style={styles.sheetHandle} />
+
           <View style={styles.profileHeader}>
-            <Image source={{ uri: authorImage }} style={styles.authorImage} />
             <Text style={styles.authorName}>{authorName}</Text>
 
             {resolvedAuthorInfo && resolvedAuthorInfo.id !== 0 && (
@@ -498,9 +603,8 @@ export default function AuthorDetailScreen() {
             </TouchableOpacity>
           </View>
 
-          <AuthorBlock author={resolvedAuthorInfo} hideName={true} />
-
-          <View style={styles.detailContainerSection}>
+          <DetailSectionGroup style={{ marginBottom: 16 }}>
+            <AuthorBlock author={resolvedAuthorInfo} hideName={true} />
             <View style={styles.detailsContainer}>
               <View style={styles.detailItem}>
                 <Calendar size={16} color={colors.textTertiary} />
@@ -513,43 +617,36 @@ export default function AuthorDetailScreen() {
                 <Text style={styles.detailValue}>{resolvedAuthorInfo?.nationality || 'Inconnue'}</Text>
               </View>
             </View>
-          </View>
+          </DetailSectionGroup>
 
-          <View style={styles.statsContainer}>
-            <TouchableOpacity
-              style={styles.statItem}
+          <View style={{ flexDirection: 'row', gap: 12, marginBottom: 16 }}>
+            <CounterTab
+              value={totalBooksCount}
+              label="Œuvres"
               onPress={fetchAllWorks}
+              containerStyle={{ paddingHorizontal: 20, paddingVertical: 8 }}
               activeOpacity={0.7}
-            >
-              <Text style={styles.statValue}>{totalBooksCount}</Text>
-              <Text style={styles.statLabel}>Œuvres</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.statItem}
+            />
+            <CounterTab
+              value={totalQuotes}
+              label="Citations"
               onPress={() => {
                 if (totalQuotes > 0) {
                   setHasRenderedQuotesModal(true);
                   setShowAllQuotesModal(true);
                 }
               }}
+              containerStyle={{ paddingHorizontal: 20, paddingVertical: 8 }}
               activeOpacity={0.7}
-            >
-              <Text style={styles.statValue}>{totalQuotes}</Text>
-              <Text style={styles.statLabel}>Citations</Text>
-            </TouchableOpacity>
+            />
           </View>
 
-          <View style={styles.section}>
-            <View style={styles.sectionHeader}>
-              <BookOpen size={16} color={colors.primary} />
-              <Text style={styles.sectionTitle}>Œuvres Notables</Text>
-            </View>
-
-            {resolvedAuthorBooks.length === 0 && !isLoadingAuthor && (
+          <BlockWrapper blockKey="notableWorks">
+            {notableWorks.length === 0 && !isLoadingAuthor && !isLoadingAllWorks && (
               <Text style={styles.emptyText}>Aucune œuvre notable trouvée.</Text>
             )}
 
-            {resolvedAuthorBooks.map((book, index) => {
+            {notableWorks.slice(0, 7).map((book, index) => {
               const localBook = allBooks.find(b => 
                 (book.inventaireUri && b.inventaireUri === book.inventaireUri) || 
                 b.title.toLowerCase() === book.title.toLowerCase()
@@ -597,111 +694,51 @@ export default function AuthorDetailScreen() {
               );
             })}
 
-            <TouchableOpacity
-              style={styles.showAllButton}
-              onPress={fetchAllWorks}
-            >
-              <Text style={styles.showAllButtonText}>Afficher toutes les œuvres</Text>
-            </TouchableOpacity>
+            {(allWorks.length > notableWorks.length || notableWorks.length > 7) && (
+              <TouchableOpacity
+                style={styles.showAllButton}
+                onPress={fetchAllWorks}
+              >
+                <Text style={styles.showAllButtonText}>Afficher toutes les œuvres</Text>
+              </TouchableOpacity>
+            )}
+          </BlockWrapper>
+
+          <View style={styles.blockWrapper}>
+            {(() => {
+              const userQuotes = quotes.filter(q => {
+                return isUserQuote(q, currentUser?.id) && getAuthorName(q.author).toLowerCase() === authorName.toLowerCase();
+              });
+
+              return (
+                <SavedQuotesBlock
+                  quotes={userQuotes}
+                  showBookTitle={true}
+                  onQuotePress={(quote) => router.navigate({ pathname: '/quote-detail', params: { quote: JSON.stringify(quote) } })}
+                  onAddQuote={openAddQuoteFlow}
+                />
+              );
+            })()}
           </View>
 
-          {(() => {
-            const userQuotes = quotes.filter(q => {
-              return isUserQuote(q, currentUser?.id) && getAuthorName(q.author).toLowerCase() === authorName.toLowerCase();
-            });
-
-            return (
-              <SavedQuotesBlock
-                quotes={userQuotes}
-                showBookTitle={true}
-                onQuotePress={(quote) => router.navigate({ pathname: '/quote-detail', params: { quote: JSON.stringify(quote) } })}
-                onAddQuote={openAddQuoteFlow}
+          {resolvedAuthorInfo?.similarAuthors && resolvedAuthorInfo.similarAuthors.length > 0 && (
+            <View style={styles.blockWrapper}>
+              <SimilarBlock
+                type="author"
+                items={resolvedAuthorInfo.similarAuthors.map(simAuthor => ({
+                  id: simAuthor.id,
+                  title: simAuthor.name,
+                  image: simAuthor.image,
+                  inventaireUri: simAuthor.inventaireUri,
+                }))}
+                onPress={(idOrTitle, inventaireUri) => navigateToAuthor(idOrTitle, inventaireUri)}
               />
-            );
-          })()}
-        </ScrollView>
-
-        {hasRenderedWorksModal && (
-          <Modal
-            visible={showAllWorksModal}
-            animationType="slide"
-            presentationStyle="pageSheet"
-            onRequestClose={() => setShowAllWorksModal(false)}
-          >
-            <View style={styles.modalContainer}>
-              <View style={styles.modalHeader}>
-                <Text style={styles.modalTitle}>Toutes les œuvres</Text>
-                <TouchableOpacity onPress={() => setShowAllWorksModal(false)}>
-                  <X size={24} color={colors.text} />
-                </TouchableOpacity>
-              </View>
-
-              {isLoadingAllWorks ? (
-                <View style={styles.centered}>
-                  <ActivityIndicator size="large" color={colors.primary} />
-                </View>
-              ) : (
-                <FlashList
-                  data={allWorks}
-                  keyExtractor={(item, index) => `${item.id || item.title}-${index}`}
-                  getItemType={() => 'work'}
-                  removeClippedSubviews={true}
-                  contentContainerStyle={{ padding: 16 }}
-                  renderItem={({ item }) => {
-                    const localBook = allBooks.find(b => 
-                      (item.inventaireUri && b.inventaireUri === item.inventaireUri) || 
-                      b.title.toLowerCase() === item.title.toLowerCase()
-                    );
-                    
-                    const quoteCount = quotes.filter(q => {
-                      const qBookTitle = getBookTitle(q.book);
-                      return qBookTitle.toLowerCase() === item.title.toLowerCase();
-                    }).length;
-
-                    const bookAuthors: string[] = [];
-                    if (item.author) {
-                      if (typeof item.author === 'string') {
-                        bookAuthors.push(item.author);
-                      } else if (item.author.name) {
-                        bookAuthors.push(item.author.name);
-                      }
-                    }
-                    if (bookAuthors.length === 0) {
-                      bookAuthors.push(authorName);
-                    }
-
-                    const mappedBook = {
-                      title: item.title,
-                      id: localBook?.id ?? item.id,
-                      authors: bookAuthors,
-                      quoteCount: quoteCount,
-                      year: item.year,
-                      description: localBook?.description ?? item.description ?? '',
-                      cover: item.cover,
-                      readingStatus: localBook?.readingStatus ?? item.readingStatus,
-                      inventaireUri: item.inventaireUri,
-                      isSaved: localBook?.isSaved ?? false,
-                    };
-
-                    return (
-                      <BookCardItem
-                        book={mappedBook}
-                        showDescription={false}
-                        showAddButton={true}
-                        onAddPress={() => handleAddBook(mappedBook)}
-                        onAddLongPress={() => handleOpenBookStatusMenu(mappedBook)}
-                        onPress={() => {
-                          setShowAllWorksModal(false);
-                          navigateToBook(item.id ?? item.title, item.inventaireUri);
-                        }}
-                      />
-                    );
-                  }}
-                />
-              )}
             </View>
-          </Modal>
-        )}
+          )}
+        </View>
+      </ScrollView>
+
+
 
         {hasRenderedQuotesModal && (
           <Modal
@@ -710,7 +747,7 @@ export default function AuthorDetailScreen() {
             presentationStyle="pageSheet"
             onRequestClose={() => setShowAllQuotesModal(false)}
           >
-            <View style={styles.modalContainer}>
+            <SafeAreaView style={styles.modalContainer} edges={['top', 'left', 'right']}>
               <View style={styles.modalHeader}>
                 <Text style={styles.modalTitle}>Citations de {authorName}</Text>
                 <TouchableOpacity onPress={() => setShowAllQuotesModal(false)}>
@@ -754,17 +791,17 @@ export default function AuthorDetailScreen() {
                   </View>
                 }
               />
-            </View>
+            </SafeAreaView>
           </Modal>
         )}
 
         {renderQuoteModals()}
       </View>
-    </SafeAreaView>
   );
 }
 
-const createStyles = (colors: ThemeColors) => StyleSheet.create({
+function createStyles(colors: ThemeColors, tokens: any = defaultTokens) {
+  return StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: colors.background,
@@ -773,54 +810,98 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     flex: 1,
     backgroundColor: colors.background,
   },
-  header: {
+  floatingHeader: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 20,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
+    paddingBottom: 8,
   },
-  backButton: {
-    padding: 4,
+  floatingHeaderRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: colors.text,
-    flex: 1,
-    textAlign: 'center',
-    marginLeft: 8
+  floatingHeaderButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: colors.surface + 'D0',
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.15,
+    shadowRadius: 4,
+    elevation: 3,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border + '40',
   },
-  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  headerButton: { padding: 4 },
-  saveButton: {
-    padding: 4,
+  heroContainer: {
+    width: '100%',
+    aspectRatio: 1,
+    backgroundColor: colors.surfaceHighlight,
+    position: 'relative',
+  },
+  heroImage: {
+    width: '100%',
+    height: '100%',
+  },
+  heroPlaceholder: {
+    width: '100%',
+    height: '100%',
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: colors.surfaceHighlight,
   },
   content: {
     flex: 1,
   },
   contentContainer: {
-    padding: 16,
+    paddingBottom: 32,
+  },
+  sheetCard: {
+    marginTop: -80,
+    backgroundColor: colors.background,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 8,
+    elevation: 5,
+    borderTopWidth: 1,
+    borderColor: colors.border + '30',
+  },
+  sheetHandle: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.border,
+    alignSelf: 'center',
+    marginBottom: 16,
   },
   profileHeader: {
     alignItems: 'center',
-    marginBottom: 24,
-  },
-  authorImage: {
-    width: 100,
-    height: 100,
-    borderRadius: 50,
-    borderWidth: 2,
-    borderColor: colors.primary,
-    marginBottom: 12,
+    marginBottom: 16,
   },
   authorName: {
-    fontSize: 22,
-    fontWeight: 'bold',
+    fontSize: 26,
+    lineHeight: 34,
+    paddingTop: 4,
+    paddingBottom: 2,
+    fontFamily: tokens.typography.fontFamily.display,
+    fontWeight: '600',
     color: colors.text,
     marginBottom: 8,
+    textAlign: 'center',
   },
   followersText: {
     fontSize: 13,
@@ -850,7 +931,7 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   followButtonActive: {
     backgroundColor: colors.surface,
-    borderColor: colors.surfaceHighlight,
+    borderColor: colors.border,
   },
   followButtonText: {
     fontSize: 14,
@@ -870,13 +951,8 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: colors.surfaceHighlight,
+    borderColor: colors.border,
     gap: 8,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
-    elevation: 2,
   },
   wikipediaLogoContainer: {
     width: 22,
@@ -897,38 +973,13 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     fontWeight: '600',
     color: colors.textSecondary,
   },
-  statsContainer: {
-    flexDirection: 'row',
-    gap: 12,
-    marginBottom: 24,
-  },
-  statItem: {
-    flex: 1,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.surfaceHighlight,
-    borderRadius: 12,
-    paddingHorizontal: 24,
-    paddingVertical: 12,
-    alignItems: 'center',
-  },
-  statValue: {
-    fontSize: 18,
-    color: colors.primary,
-    fontWeight: '600',
-  },
-  statLabel: {
-    fontSize: 12,
-    color: colors.textTertiary,
-    marginTop: 4,
-  },
   section: {
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.surfaceHighlight,
     borderRadius: 16,
     padding: 16,
-    marginBottom: 24,
+    marginBottom: 16,
   },
   sectionHeader: {
     flexDirection: 'row',
@@ -941,13 +992,19 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     fontWeight: '600',
     color: colors.text,
   },
+  authorBlockWrapper: {
+    marginBottom: 6, // Compense le marginBottom de 10px du BlockWrapper pour atteindre 16px
+  },
+  blockWrapper: {
+    marginBottom: 6, // Compense le marginBottom de 10px du BlockWrapper pour atteindre 16px
+  },
   detailContainerSection: {
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.surfaceHighlight,
     borderRadius: 16,
     padding: 16,
-    marginBottom: 24,
+    marginBottom: 16,
   },
   detailsContainer: {
     flexDirection: 'row',
@@ -1003,7 +1060,6 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     padding: 16,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
-    marginTop: 40,
   },
   modalTitle: {
     fontSize: 18,
@@ -1014,6 +1070,21 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  modalSectionHeader: {
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    backgroundColor: colors.surfaceHighlight,
+    marginTop: 16,
+    marginBottom: 8,
+    borderRadius: 8,
+  },
+  modalSectionHeaderTitle: {
+    fontSize: 14,
+    fontWeight: 'bold',
+    color: colors.primary,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
   },
   quoteModalCard: {
     backgroundColor: colors.surfaceHighlight,
@@ -1048,4 +1119,36 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     fontSize: 11,
     color: colors.textTertiary,
   },
+  modalErrorContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 16,
+    backgroundColor: colors.warningLight,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.warning,
+    marginTop: 16,
+    marginBottom: 8,
+  },
+  modalErrorText: {
+    flex: 1,
+    fontSize: 14,
+    color: colors.text,
+    lineHeight: 20,
+  },
+  modalErrorRetryButton: {
+    marginLeft: 12,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    backgroundColor: colors.surface,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  modalErrorRetryText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.primary,
+  },
 });
+}

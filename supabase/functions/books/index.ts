@@ -11,12 +11,19 @@ import { getAuthUser, requireAuth } from '../_shared/auth.ts';
 import { formatBook, generateBuyLinks } from '../_shared/formatters.ts';
 import { enrichAuthorWithInventaire, getWorkEditions, InventaireEdition } from '../_shared/inventaire.ts';
 import { enrichBookWithInventaire, discoverAndEnrichBook } from '../_shared/bookEnrichment.ts';
+import { searchGoogleBooks } from '../_shared/googlebooks.ts';
+import type { GoogleBookSearchResult } from '../_shared/googlebooks.ts';
+import { selectBestGoogleBookMatch } from '../_shared/googlebooks.match.ts';
+import { waitUntil } from '../_shared/waitUntil.ts';
 
 function normalizeInventaireUri(uri?: string | null): string | null {
   if (!uri) return null;
   const trimmed = String(uri).trim();
   if (!trimmed) return null;
   const lowered = trimmed.toLowerCase();
+  if (lowered.startsWith('googlebooks:')) {
+    return null;
+  }
   if (lowered.startsWith('wd:')) {
     return `wd:${trimmed.slice(3).trim()}`;
   }
@@ -74,7 +81,7 @@ async function fetchBook(bookId: number, userId: string | number | null) {
                  ) as score
           FROM "Book" S
           LEFT JOIN "Author" sa ON sa.id = S."authorId"
-          WHERE S.id != b.id
+          WHERE S.id != b.id AND S."isVerified" = true
           ORDER BY score DESC, S.rating DESC, S.year DESC
           LIMIT 10
         ) sb
@@ -100,6 +107,45 @@ serve(async (req: Request) => {
   const userId = user?.id ?? null;
 
   try {
+    // GET /books/google-resolve?title=...&author=...
+    // Searches Google Books by title (and optionally author) to get the richest result (cover + description)
+    if (req.method === 'GET' && parts[0] === 'google-resolve') {
+      const title = url.searchParams.get('title');
+      const author = url.searchParams.get('author');
+      if (!title) return error('Missing title parameter', 400);
+
+
+
+      // Strategy 1: exact title + author
+      let candidates: GoogleBookSearchResult[] = [];
+      if (author) {
+        try {
+          candidates = await searchGoogleBooks(`"${title}" inauthor:"${author}"`, 10, false);
+        } catch { /* ignore */ }
+      }
+
+      // Strategy 2: exact title only
+      if (candidates.length === 0) {
+        try {
+          candidates = await searchGoogleBooks(`"${title}"`, 10, false);
+        } catch { /* ignore */ }
+      }
+
+      // Pick the best match with shared title/author filtering and scoring
+      const best = selectBestGoogleBookMatch(candidates, title, author || undefined);
+
+      if (best) {
+        return json(best);
+      }
+
+      // Fallback: return the first candidate even if title doesn't match exactly
+      if (candidates.length > 0) {
+        return json(candidates[0]);
+      }
+
+      return error('No result found', 404);
+    }
+
     // GET /books/by-inventaire/:uri
     if (req.method === 'GET' && parts[0] === 'by-inventaire' && parts[1]) {
       const rawUri = decodeURIComponent(parts.slice(1).join('/'));
@@ -129,7 +175,7 @@ serve(async (req: Request) => {
             SELECT b.*, 
               (SELECT e.isbn FROM "Edition" e WHERE e."bookId" = b.id AND e.isbn IS NOT NULL LIMIT 1) as isbn,
               row_to_json(a) as author,
-              COALESCE((SELECT json_agg(json_build_object('userId', ub."userId", 'bookId', ub."bookId", 'status', ub.status, 'addedAt', ub."addedAt", 'addedViaQuote', ub."addedViaQuote")) FROM "UserBook" ub WHERE ub."bookId" = b.id AND ub."userId" = ${userId}), '[]'::json) as users,
+              COALESCE((SELECT json_agg(json_build_object('userId', ub."userId", 'bookId', ub."bookId", 'status', ub.status, 'addedAt', ub."addedAt", 'addedViaQuote', ub."addedViaQuote")) FROM "UserBook" ub WHERE ub."bookId" = b.id AND ub."userId" = ${userId}::uuid), '[]'::json) as users,
               COALESCE((
                 SELECT json_agg(json_build_object(
                   'id', l.id,
@@ -149,7 +195,7 @@ serve(async (req: Request) => {
             SELECT b.*, 
               (SELECT e.isbn FROM "Edition" e WHERE e."bookId" = b.id AND e.isbn IS NOT NULL LIMIT 1) as isbn,
               row_to_json(a) as author,
-              COALESCE((SELECT json_agg(json_build_object('userId', ub."userId", 'bookId', ub."bookId", 'status', ub.status, 'addedAt', ub."addedAt", 'addedViaQuote', ub."addedViaQuote")) FROM "UserBook" ub WHERE ub."bookId" = b.id AND ub."userId" = ${userId}), '[]'::json) as users,
+              COALESCE((SELECT json_agg(json_build_object('userId', ub."userId", 'bookId', ub."bookId", 'status', ub.status, 'addedAt', ub."addedAt", 'addedViaQuote', ub."addedViaQuote")) FROM "UserBook" ub WHERE ub."bookId" = b.id AND ub."userId" = ${userId}::uuid), '[]'::json) as users,
               COALESCE((
                 SELECT json_agg(json_build_object(
                   'id', l.id,
@@ -220,17 +266,36 @@ serve(async (req: Request) => {
           ? bookData.pages
           : null;
         
+        const resolvedSource = normalizedInventaireUri || existing.inventaireUri
+          ? 'inventaire'
+          : (bookData.googleId || existing.googleId
+            ? 'googlebooks'
+            : (bookData.openLibraryId || existing.openLibraryId ? 'openlibrary' : existing.enrichmentSource));
+
+        const newDescription = (bookData.description && bookData.description.trim().length > 0)
+          ? ((!existing.description || bookData.description.length > existing.description.length) ? bookData.description : existing.description)
+          : existing.description;
+        const newCover = (bookData.cover && bookData.cover.trim().length > 0) ? bookData.cover : existing.cover;
+        const newPages = (pagesUpdate && pagesUpdate > 0) ? pagesUpdate : (existing.pages || null);
+
+        const newMetadataSources = JSON.stringify({
+          ...(existing.metadataSources ? (typeof existing.metadataSources === 'string' ? JSON.parse(existing.metadataSources) : existing.metadataSources) : {}),
+          ...(bookData.metadataSources || {}),
+        });
+
         await sql`
           UPDATE "Book" SET
             "googleId" = COALESCE(${bookData.googleId ?? null}, "googleId"),
             "openLibraryId" = COALESCE(${bookData.openLibraryId ?? null}, "openLibraryId"),
             "inventaireUri" = COALESCE(${normalizedInventaireUri ?? null}, "inventaireUri"),
-            description = COALESCE(description, ${bookData.description ?? null}),
-            cover = COALESCE(cover, ${bookData.cover ?? null}),
-            pages = COALESCE(pages, ${pagesUpdate}),
-            year = COALESCE(year, ${bookData.year ?? null}),
-            genre = COALESCE(genre, ${bookData.genre ?? null}),
-            "buyLinks" = ${buyLinks}
+            description = ${newDescription ?? null},
+            cover = ${newCover ?? null},
+            pages = ${newPages},
+            year = COALESCE(${bookData.year ?? null}, year),
+            genre = COALESCE(${bookData.genre ?? null}, genre),
+            "buyLinks" = ${buyLinks},
+            "enrichmentSource" = ${resolvedSource ?? null},
+            "metadataSources" = ${newMetadataSources}::jsonb
           WHERE id = ${existing.id}
         `;
 
@@ -245,24 +310,14 @@ serve(async (req: Request) => {
 
         if (existing.author?.id) {
           const authorUri = bookData.authorUris?.[0];
-          // @ts-ignore deno
-          if (typeof EdgeRuntime !== 'undefined') {
-            // @ts-ignore deno
-            EdgeRuntime.waitUntil(enrichAuthorWithInventaire(existing.author.id, undefined, authorUri));
-          }
+          waitUntil(enrichAuthorWithInventaire(existing.author.id, undefined, authorUri));
         }
 
         // Trigger detailed book enrichment if we have an inventaireUri
         const uriToEnrich = bookData.inventaireUri || existing.inventaireUri;
         const normalizedUriToEnrich = normalizeInventaireUri(uriToEnrich);
         if (normalizedUriToEnrich) {
-          // @ts-ignore deno
-          if (typeof EdgeRuntime !== 'undefined') {
-            // @ts-ignore deno
-            EdgeRuntime.waitUntil(enrichBookWithInventaire(existing.id));
-          } else {
-            await enrichBookWithInventaire(existing.id);
-          }
+          waitUntil(enrichBookWithInventaire(existing.id));
         }
 
         const updated = await fetchBook(existing.id, userId);
@@ -275,12 +330,18 @@ serve(async (req: Request) => {
       }
 
       // Create new book
-      const authorName = bookData.authors?.[0] || 'Unknown';
-      let authorRows = await sql`SELECT * FROM "Author" WHERE name = ${authorName} LIMIT 1`;
-      if (!authorRows.length) {
-        authorRows = await sql`INSERT INTO "Author" (name) VALUES (${authorName}) RETURNING *`;
+      const rawAuthor = bookData.authors?.[0] || '';
+      const isInvalidAuthor = !rawAuthor || rawAuthor.trim() === '' || rawAuthor.trim().toLowerCase() === 'auteur inconnu' || rawAuthor.trim().toLowerCase().startsWith('unknown');
+      const authorName = isInvalidAuthor ? null : rawAuthor.trim();
+
+      let author = null;
+      if (authorName) {
+        let authorRows = await sql`SELECT * FROM "Author" WHERE name = ${authorName} LIMIT 1`;
+        if (!authorRows.length) {
+          authorRows = await sql`INSERT INTO "Author" (name) VALUES (${authorName}) RETURNING *`;
+        }
+        author = authorRows[0];
       }
-      const author = authorRows[0];
 
       const buyLinksJson = JSON.stringify(
         generateBuyLinks(bookData.isbn, bookData.title, authorName, bookData.buyLink)
@@ -292,20 +353,28 @@ serve(async (req: Request) => {
         : null;
       
       const isVerified = !!(normalizedInventaireUri || bookData.googleId || bookData.openLibraryId);
+      const importSource = normalizedInventaireUri
+        ? 'inventaire'
+        : (bookData.googleId ? 'googlebooks' : (bookData.openLibraryId ? 'openlibrary' : null));
+
+      const initialMetadataSources = JSON.stringify(bookData.metadataSources || {});
 
       const newBookRows = await sql`
-        INSERT INTO "Book" (title, "googleId", "openLibraryId", "inventaireUri", description, year, pages, cover, genre, "authorId", rating, "buyLinks", "isVerified")
+        INSERT INTO "Book" (title, "googleId", "openLibraryId", "inventaireUri", description, year, pages, cover, genre, "authorId", rating, "buyLinks", "isVerified", "enrichmentSource", "metadataSources")
         VALUES (
           ${bookData.title}, ${bookData.googleId ?? null}, ${bookData.openLibraryId ?? null},
           ${normalizedInventaireUri ?? null},
           ${bookData.description || ''}, ${bookData.year || 0}, ${pagesValue},
           ${bookData.cover || ''}, ${bookData.genre || 'Unknown'}, ${author.id},
-          ${bookData.rating || 0}, ${buyLinksJson}, ${isVerified}
+          ${bookData.rating || 0}, ${buyLinksJson}, ${isVerified}, ${importSource},
+          ${initialMetadataSources}::jsonb
         )
+        ON CONFLICT ("inventaireUri") DO UPDATE
+        SET "inventaireUri" = EXCLUDED."inventaireUri"
         RETURNING *
       `;
       const newBook = newBookRows[0];
-      console.warn('[books/import] new book inserted', {
+      console.warn('[books/import] book insert resolved', {
         id: newBook.id,
         title: newBook.title,
         inventaireUri: newBook.inventaireUri,
@@ -326,34 +395,18 @@ serve(async (req: Request) => {
           id: newBook.id,
           inventaireUri: newBook.inventaireUri,
         });
-        // @ts-ignore deno
-        if (typeof EdgeRuntime !== 'undefined') {
-          // @ts-ignore deno
-          EdgeRuntime.waitUntil(
-            enrichBookWithInventaire(newBook.id)
-              .then(() => console.warn('[books/import] inventaire enrichment finished', { id: newBook.id }))
-              .catch((err: any) => console.error('[books/import] inventaire enrichment failed', { id: newBook.id, err }))
-          );
-        } else {
-          void enrichBookWithInventaire(newBook.id)
+        waitUntil(
+          enrichBookWithInventaire(newBook.id)
             .then(() => console.warn('[books/import] inventaire enrichment finished', { id: newBook.id }))
-            .catch((err: any) => console.error('[books/import] inventaire enrichment failed', { id: newBook.id, err }));
-        }
+            .catch((err: any) => console.error('[books/import] inventaire enrichment failed', { id: newBook.id, err }))
+        );
       } else {
-        // @ts-ignore deno
-        if (typeof EdgeRuntime !== 'undefined') {
-          // @ts-ignore deno
-          EdgeRuntime.waitUntil(discoverAndEnrichBook(newBook.id));
-        }
+        waitUntil(discoverAndEnrichBook(newBook.id));
       }
 
       if (author.id) {
         const authorUri = bookData.authorUris?.[0];
-        // @ts-ignore deno
-        if (typeof EdgeRuntime !== 'undefined') {
-          // @ts-ignore deno
-          EdgeRuntime.waitUntil(enrichAuthorWithInventaire(author.id, undefined, authorUri));
-        }
+        waitUntil(enrichAuthorWithInventaire(author.id, undefined, authorUri));
       }
 
       const fullBook = await fetchBook(newBook.id, userId);
@@ -370,17 +423,22 @@ serve(async (req: Request) => {
       const book = await fetchBook(idParam, userId);
       if (!book) return error('Book not found', 404);
 
-      // Trigger background enrichment if data is sparse
-      if (book.inventaireUri && (!book.description || book.description.length < 50 || !book.cover || !book.genre || book.genre === 'Unknown' || book.genre === '')) {
-        // @ts-ignore deno
-        if (typeof EdgeRuntime !== 'undefined') {
-          console.log(`[books] Triggering background enrichment for book ${idParam}`);
-          // @ts-ignore deno
-          EdgeRuntime.waitUntil(enrichBookWithInventaire(idParam));
-          
-          if (book.authorId) {
-            // @ts-ignore deno
-            EdgeRuntime.waitUntil(enrichAuthorWithInventaire(book.authorId));
+      // Trigger background enrichment if data is sparse and not recently enriched
+      const SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
+      const lastEnriched = book.lastEnrichedAt ? new Date(book.lastEnrichedAt).getTime() : 0;
+      const needsEnrichment = book.inventaireUri && 
+        (!book.description || book.description.length < 50 || !book.cover || !book.genre || book.genre === 'Unknown' || book.genre === '') &&
+        (Date.now() - lastEnriched > SEVEN_DAYS);
+
+      if (needsEnrichment) {
+        console.log(`[books] Triggering background enrichment for book ${idParam}`);
+        waitUntil(enrichBookWithInventaire(idParam));
+        
+        if (book.authorId) {
+          const authorRows = await sql`SELECT "lastEnrichedAt" FROM "Author" WHERE id = ${book.authorId} LIMIT 1`;
+          const authorLastEnriched = authorRows[0]?.lastEnrichedAt ? new Date(authorRows[0].lastEnrichedAt).getTime() : 0;
+          if (Date.now() - authorLastEnriched > SEVEN_DAYS) {
+            waitUntil(enrichAuthorWithInventaire(book.authorId));
           }
         }
       }
@@ -430,13 +488,13 @@ serve(async (req: Request) => {
       if (authUser instanceof Response) return authUser;
 
       const existing = await sql`
-        SELECT 1 FROM "UserBook" WHERE "userId" = ${authUser.id} AND "bookId" = ${idParam} LIMIT 1
+        SELECT 1 FROM "UserBook" WHERE "userId" = ${authUser.id}::uuid AND "bookId" = ${idParam} LIMIT 1
       `;
       if (existing.length) {
-        await sql`DELETE FROM "UserBook" WHERE "userId" = ${authUser.id} AND "bookId" = ${idParam}`;
+        await sql`DELETE FROM "UserBook" WHERE "userId" = ${authUser.id}::uuid AND "bookId" = ${idParam}`;
         return json({ isSaved: false });
       } else {
-        await sql`INSERT INTO "UserBook" ("userId", "bookId", "addedAt") VALUES (${authUser.id}, ${idParam}, now())`;
+        await sql`INSERT INTO "UserBook" ("userId", "bookId", "addedAt") VALUES (${authUser.id}::uuid, ${idParam}, now())`;
         return json({ isSaved: true });
       }
     }
@@ -467,7 +525,7 @@ serve(async (req: Request) => {
 
       await sql`
         INSERT INTO "UserBook" ("userId", "bookId", "status", "addedViaQuote", "addedAt")
-        VALUES (${authUser.id}, ${idParam}, ${readingStatus}, false, now())
+        VALUES (${authUser.id}::uuid, ${idParam}, ${readingStatus}, false, now())
         ON CONFLICT ("userId", "bookId") DO UPDATE SET 
           "status" = EXCLUDED.status,
           "addedViaQuote" = false

@@ -8,12 +8,55 @@ import { handleCors, json, error } from '../_shared/cors.ts';
 import { sql } from '../_shared/db.ts';
 import { getAuthUser } from '../_shared/auth.ts';
 import { formatAuthor, formatBook, formatQuote } from '../_shared/formatters.ts';
-import {
-  searchInventaireWorks,
-  searchInventaireAuthors,
-  searchInventaire,
-  getInventaireBookByIsbn,
-} from '../_shared/inventaire.api.ts';
+import { searchInventaireAuthors, getAuthorWorkUris, InventaireSearchResult } from '../_shared/inventaire.api.ts';
+import { bookSearchService } from '../_shared/bookProviders.ts';
+import { wikidataFetch, filterWikidataAuthors } from '../_shared/wikidata.ts';
+
+
+interface SearchAuthorItem extends InventaireSearchResult {
+  source?: string;
+  sitelinksCount?: number;
+  description?: string;
+}
+
+function calculateRelevance(text: string, query: string): number {
+  const normText = text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+  const normQuery = query.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+
+  if (normText === normQuery) return 100;
+  if (normText.startsWith(normQuery)) return 80;
+  if (normText.includes(normQuery)) return 60;
+
+  const queryWords = normQuery.split(/\s+/).filter(w => w.length > 2);
+  if (queryWords.length > 0) {
+    let matchCount = 0;
+    for (const word of queryWords) {
+      if (normText.includes(word)) {
+        matchCount++;
+      }
+    }
+    return (matchCount / queryWords.length) * 40;
+  }
+
+  return 0;
+}
+
+function isRealBookSearchResult(r: any): boolean {
+  if (!r) return false;
+
+  // Enforce mandatory ISBN requirement for all external search results
+  if (!r.isbn || typeof r.isbn !== 'string' || r.isbn.trim().length === 0) {
+    return false;
+  }
+
+  const genre = String(r.genre || '').toLowerCase();
+  const nonBookGenres = ["periodicals", "magazines", "newspapers", "directories", "serials", "government publications"];
+  if (nonBookGenres.some((nb) => genre.includes(nb))) {
+    return false;
+  }
+
+  return true;
+}
 
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -79,9 +122,9 @@ serve(async (req: Request) => {
         console.error('[search] Local ISBN lookup failed:', dbError);
       }
 
-      console.log(`[search] ISBN "${cleanQ}" not found in local DB. Searching via Inventaire.`);
+      console.log(`[search] ISBN "${cleanQ}" not found in local DB. Searching via BookSearchService.`);
       try {
-        const mappedResult = await getInventaireBookByIsbn(cleanQ);
+        const mappedResult = await bookSearchService.searchByIsbn(cleanQ);
         if (mappedResult) {
           return json({
             quotes: [],
@@ -95,11 +138,11 @@ serve(async (req: Request) => {
             users: [],
           });
         }
-      } catch (invError) {
-        console.error('[search] Inventaire ISBN lookup failed:', invError);
+      } catch (isbnError) {
+        console.error('[search] External ISBN lookup failed:', isbnError);
       }
 
-      // If it is an ISBN but wasn't found in local DB or Inventaire, return empty immediately
+      // If it is an ISBN but wasn't found in any source, return empty
       return json({
         quotes: [],
         authors: [],
@@ -156,9 +199,8 @@ serve(async (req: Request) => {
           row_to_json(a) as author,
           similarity(public.immutable_unaccent(lower(b.title)), public.immutable_unaccent(${query})) as score
         FROM "Book" b LEFT JOIN "Author" a ON a.id = b."authorId"
-        WHERE public.immutable_unaccent(lower(b.title)) ILIKE public.immutable_unaccent(${'%' + query + '%'})
+        WHERE b."isVerified" = true AND public.immutable_unaccent(lower(b.title)) ILIKE public.immutable_unaccent(${'%' + query + '%'})
         ORDER BY
-          b."isVerified" DESC,
           CASE WHEN public.immutable_unaccent(lower(b.title)) ILIKE public.immutable_unaccent(${query + '%'}) THEN 0 ELSE 1 END,
           score DESC
         LIMIT 10
@@ -286,13 +328,37 @@ serve(async (req: Request) => {
         if (cached.length > 0 && new Date(cached[0].expiresAt) > new Date()) {
           try {
             const results = typeof cached[0].results === 'string' ? JSON.parse(cached[0].results) : cached[0].results;
-            return Array.isArray(results) ? results : [];
+            if (Array.isArray(results)) {
+              const filtered = results.filter(isRealBookSearchResult);
+              filtered.forEach((r: any) => {
+                if (Array.isArray(r.authors)) {
+                  r.authors = r.authors.filter((a: any) => a && typeof a === 'string' && !a.toLowerCase().startsWith('unknown'));
+                }
+              });
+              return filtered;
+            }
+            return [];
           } catch { return []; }
         }
-        const fresh = await searchInventaireWorks(query, 10);
-        const expiresAt = new Date(Date.now() + CACHE_TTL_MS);
-        await sql`INSERT INTO "SearchCache" (query, type, results, "createdAt", "expiresAt") VALUES (${query}, 'sujets', ${JSON.stringify(fresh)}, now(), ${expiresAt}) ON CONFLICT (query, type) DO UPDATE SET results = EXCLUDED.results, "expiresAt" = EXCLUDED."expiresAt"`.catch((err) => console.error('[search] Cache write error', err));
-        return fresh;
+        
+        // Fetch both in parallel via bookSearchService
+        const { results: rawMerged, apiFailed } = await bookSearchService.searchParallel(query, 10);
+        const merged = rawMerged.filter(isRealBookSearchResult);
+
+        // Sort merged books by relevance
+        merged.sort((a, b) => {
+          const scoreA = calculateRelevance(`${a.label || a.title || ''} ${(a.authors || []).join(' ')}`, query);
+          const scoreB = calculateRelevance(`${b.label || b.title || ''} ${(b.authors || []).join(' ')}`, query);
+          return scoreB - scoreA;
+        });
+
+        if (!apiFailed) {
+          const expiresAt = new Date(Date.now() + CACHE_TTL_MS);
+          await sql`INSERT INTO "SearchCache" (query, type, results, "createdAt", "expiresAt") VALUES (${query}, 'sujets', ${JSON.stringify(merged)}, now(), ${expiresAt}) ON CONFLICT (query, type) DO UPDATE SET results = EXCLUDED.results, "expiresAt" = EXCLUDED."expiresAt"`.catch((err: any) => console.error('[search] Cache write error', err));
+        } else {
+          console.log('[search] Skipping database cache write for sujets because an external API search failed.');
+        }
+        return merged;
       })(),
       (async () => {
         const cached = await sql`SELECT results, "expiresAt" FROM "SearchCache" WHERE query = ${query} AND type = 'humans' LIMIT 1`.catch(() => []);
@@ -302,17 +368,159 @@ serve(async (req: Request) => {
             return Array.isArray(results) ? results : [];
           } catch { return []; }
         }
-        const fresh = await searchInventaireAuthors(query, 10);
-        const expiresAt = new Date(Date.now() + CACHE_TTL_MS);
-        await sql`INSERT INTO "SearchCache" (query, type, results, "createdAt", "expiresAt") VALUES (${query}, 'humans', ${JSON.stringify(fresh)}, now(), ${expiresAt}) ON CONFLICT (query, type) DO UPDATE SET results = EXCLUDED.results, "expiresAt" = EXCLUDED."expiresAt"`.catch((err) => console.error('[search] Cache write error', err));
-        return fresh;
+
+        // Fetch from both Inventaire and Wikidata in parallel
+        let apiFailed = false;
+        const [freshInventaire, freshWikidata] = await Promise.all([
+          searchInventaireAuthors(query, 10, true)
+            .then(res => res.map(r => ({ ...r, source: 'Inventaire' })))
+            .catch((err) => {
+              console.error('[search] Inventaire author search failed:', err);
+              apiFailed = true;
+              return [];
+            }),
+          (async () => {
+            try {
+              const searchUrl = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(query)}&language=fr&format=json&origin=*&type=item&limit=15`;
+              const searchRes = await wikidataFetch(searchUrl);
+              const searchData = await searchRes.json();
+              const results = searchData.search || [];
+              if (results.length === 0) return [];
+
+              const qids = results.map((r: any) => r.id);
+              const propsUrl = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${qids.join('|')}&props=claims|sitelinks&format=json&origin=*`;
+              const propsRes = await wikidataFetch(propsUrl);
+              const propsData = await propsRes.json();
+
+              return results
+                .filter((r: any) => {
+                  const entity = propsData.entities?.[r.id];
+                  const p31Claims = entity?.claims?.P31 || [];
+                  const instanceOfIds = p31Claims.map((c: any) => c.mainsnak?.datavalue?.value?.id);
+                  return instanceOfIds.includes('Q5');
+                })
+                .map((r: any) => {
+                  const entity = propsData.entities?.[r.id];
+                  const p18Claims = entity?.claims?.P18 || [];
+                  const p18Value = p18Claims[0]?.mainsnak?.datavalue?.value;
+                  const image = p18Value ? `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(p18Value)}?width=250` : null;
+                  const sitelinksCount = Object.keys(entity?.sitelinks || {}).length;
+
+                   return {
+                    id: r.id,
+                    uri: `wd:${r.id}`,
+                    type: 'humans',
+                    label: r.label || '',
+                    description: r.description || '',
+                    image,
+                    sitelinksCount,
+                    source: 'Wikidata'
+                  };
+                });
+            } catch (e) {
+              console.error('[search] Wikidata author search error:', e);
+              apiFailed = true;
+              return [];
+            }
+          })()
+        ]);
+
+        // Merge and deduplicate by URI
+        const seen = new Map<string, SearchAuthorItem>();
+
+        // Inventaire authors have priority
+        for (const item of freshInventaire) {
+          seen.set(item.uri, item);
+        }
+
+        // Add Wikidata authors or merge details
+        for (const item of freshWikidata) {
+          const key = item.uri;
+          const existing = seen.get(key);
+          if (existing) {
+            // Merge properties from Wikidata to enrich the Inventaire result
+            if (existing.sitelinksCount === undefined && item.sitelinksCount !== undefined) {
+              existing.sitelinksCount = item.sitelinksCount;
+            }
+            if (!existing.description && item.description) {
+              existing.description = item.description;
+            }
+            if (!existing.image && item.image) {
+              existing.image = item.image;
+            }
+          } else {
+            seen.set(key, item);
+          }
+        }
+        const merged = Array.from(seen.values());
+
+        // Filter: only keep:
+        // 1. Authors returned by Inventaire search (source === 'Inventaire') which are guaranteed to be book-related.
+        // 2. Authors who have at least one work on Inventaire.
+        // 3. Wikidata-sourced authors who pass the SPARQL author validation.
+        console.log(`[search] Filtering ${merged.length} author candidates...`);
+
+        // Find which ones need Wikidata validation (Wikidata source only)
+        const wikidataOnlyItems = merged.filter((item) => item.source === 'Wikidata');
+        const wikidataQids = wikidataOnlyItems.map((item) => {
+          const uri = item.uri || '';
+          return uri.startsWith('wd:') ? uri.substring(3) : uri;
+        }).filter(Boolean);
+
+        const validWikidataQids = await filterWikidataAuthors(wikidataQids);
+
+        const filteredMerged: SearchAuthorItem[] = [];
+        for (const author of merged) {
+          // If sourced from Inventaire, keep immediately
+          if (author.source === 'Inventaire') {
+            filteredMerged.push(author);
+            continue;
+          }
+
+          // If it has at least 1 work on Inventaire, keep
+          try {
+            const workUris = await getAuthorWorkUris(author.uri);
+            if (workUris.length > 0) {
+              filteredMerged.push(author);
+              continue;
+            }
+          } catch (err) {
+            console.warn(`[search] Inventaire reverse-claims error for ${author.uri}:`, err);
+          }
+
+          // If it's validated via Wikidata SPARQL, keep
+          const qid = author.uri.startsWith('wd:') ? author.uri.substring(3) : author.uri;
+          if (validWikidataQids.has(qid)) {
+            filteredMerged.push(author);
+            continue;
+          }
+
+          console.log(`[search] Filtering out non-writer: ${author.label} (${author.uri})`);
+        }
+        console.log(`[search] ${filteredMerged.length}/${merged.length} authors kept after filtering.`);
+
+        // Sort by relevance, then by sitelinks count (popularity) as tiebreaker
+        filteredMerged.sort((a: any, b: any) => {
+          const scoreA = calculateRelevance(a.label || a.name || '', query);
+          const scoreB = calculateRelevance(b.label || b.name || '', query);
+          if (scoreA !== scoreB) return scoreB - scoreA;
+          return (b.sitelinksCount || 0) - (a.sitelinksCount || 0);
+        });
+
+        if (!apiFailed) {
+          const expiresAt = new Date(Date.now() + CACHE_TTL_MS);
+          await sql`INSERT INTO "SearchCache" (query, type, results, "createdAt", "expiresAt") VALUES (${query}, 'humans', ${JSON.stringify(filteredMerged)}, now(), ${expiresAt}) ON CONFLICT (query, type) DO UPDATE SET results = EXCLUDED.results, "expiresAt" = EXCLUDED."expiresAt"`.catch((err) => console.error('[search] Cache write error', err));
+        } else {
+          console.log('[search] Skipping database cache write for humans because an external API search failed.');
+        }
+        return filteredMerged;
       })(),
       (async () => {
         // High-performance hybrid search (Search Index + Property Filter)
         try {
           // 1. Instant full-text search via Wikidata index
           const searchUrl = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(query)}&language=fr&format=json&origin=*&type=item&limit=15`;
-          const searchRes = await fetch(searchUrl, { headers: { 'User-Agent': 'QuotexApp/1.0' } });
+          const searchRes = await wikidataFetch(searchUrl);
           const searchData = await searchRes.json();
           const results = searchData.search || [];
           if (results.length === 0) return [];
@@ -320,7 +528,7 @@ serve(async (req: Request) => {
           // 2. Batch check nature of items (P31) in one single request
           const qids = results.map((r: any) => r.id);
           const propsUrl = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${qids.join('|')}&props=claims&format=json&origin=*`;
-          const propsRes = await fetch(propsUrl, { headers: { 'User-Agent': 'QuotexApp/1.0' } });
+          const propsRes = await wikidataFetch(propsUrl);
           const propsData = await propsRes.json();
 
           // Award-related QIDs: Literary award (Q616509), Prize (Q131647), Award (Q7161), 

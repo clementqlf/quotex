@@ -1,23 +1,29 @@
 import { TOUR_STEPS, useAppTourState } from '@/src/shared/stores/appTourStore';
+import { AppText, Avatar } from '@/src/shared/ui';
+import { DetailSectionGroup } from '@/src/shared/ui/details';
 import { InteractiveTooltip } from '@/src/shared/ui/modals/InteractiveTooltip';
 import { useSmartNavigation } from '@/src/shared/lib/hooks/useSmartNavigation';
 import { Image } from 'expo-image';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router'; import { useRouter } from '@/src/shared/navigation/useRouter';
+import * as Haptics from 'expo-haptics';
 import { BookOpen, Bookmark, Calendar, CheckCircle2, Edit3, Heart, Plus, Share2, Sparkles, Trash2, User as UserIcon, X } from 'lucide-react-native';
 import React, { useCallback, useMemo } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Dimensions,
+  BackHandler,
+  Keyboard,
   Modal,
+  RefreshControl,
   ScrollView,
   Share,
   StyleSheet,
-  Text,
   TextInput,
   TouchableOpacity,
+  TouchableWithoutFeedback,
   View,
 } from 'react-native';
+import { NotesKeyboardToolbar, useKeyboardToolbar } from '@/src/shared/ui/blocks/NotesBlock';
 import Animated, {
   Easing,
   useAnimatedRef,
@@ -27,6 +33,7 @@ import Animated, {
   withSequence,
   withTiming
 } from 'react-native-reanimated';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import type { SortableGridRenderItem } from 'react-native-sortables';
 import Sortable from 'react-native-sortables';
 import Svg, { Circle, Defs, Path, RadialGradient, Stop } from 'react-native-svg';
@@ -39,22 +46,23 @@ import { authorService } from '@/src/entities/author/api/AuthorService';
 import { useAuthor } from '@/src/entities/author/providers/AuthorProvider';
 import { quoteService } from '@/src/entities/quote/api/QuoteService';
 import { useQuote } from '@/src/entities/quote/providers/QuoteProvider';
-import { UserAvatar } from '@/src/entities/user/ui/UserAvatar';
 import { fetchDefinition } from '@/src/shared/api/WiktionaryService';
 import WordSelectionModal from '@/src/shared/ui/modals/WordSelectionModal';
 import AddBlockModal from '@/src/shared/ui/modals/AddBlockModal';
 import ScanPreviewModal from '@/src/shared/ui/modals/ScanPreviewModal';
 import ResourceSearchModal from '@/src/shared/ui/modals/ResourceSearchModal';
+import { UserListModal } from '@/src/shared/ui/modals/UserListModal';
 import { BlockService } from '@/src/shared/api/BlockService';
 import { Quote } from '@/src/shared/api/types';
-import { BLOCK_CONFIGS, QUOTE_DETAIL_BLOCK_OPTIONS } from '@/src/shared/config/blocks';
-import { getAuthorName, getBookTitle } from '@/src/shared/lib/dataHelpers';
+import { BlockKey, getBlockOptions } from '@/src/shared/config/blocks';
+import { getAuthorName, getBookTitle, getBlockDataArray, getDynamicQuoteFontSize } from '@/src/shared/lib/dataHelpers';
 import { formatAbsoluteDate } from '@/src/shared/lib/dateUtils';
 import { useRealtimeBooks } from '@/src/shared/lib/hooks/useRealtimeEntity';
-import { registerModalScrollHandler, registerModalScrollRef, unregisterModalScrollHandler } from '@/src/shared/lib/modalScrollSync';
-import { ThemeColors } from '@/src/shared/theme';
+import { ThemeColors, tokens as defaultTokens } from '@/src/shared/theme';
 import { BlockContext, BlockDispatcher } from '@/src/shared/ui/blocks/BlockDispatcher';
 import AIChatModal from './AIChatModal';
+import type { Definition } from '@/src/shared/ui/blocks/DefinitionBlock';
+import { AppTourOverlay } from '@/src/features/app-tour/ui/AppTourOverlay';
 
 const STANDARD_THEMES = [
   "Philosophie & Sagesse",
@@ -151,12 +159,29 @@ const RecBookSkeleton = ({ colors, styles }: { colors: ThemeColors; styles: any 
   );
 };
 
+const DESCRIPTION_BLOCKS: BlockKey[] = ['bookInfo', 'author', 'similarBooks', 'similarAuthors'];
+const MYSHEET_BLOCKS: BlockKey[] = ['connection', 'definition', 'notes'];
+
+type TabType = 'description' | 'my_sheet';
+
+const isBlockInTab = (blockKey: string, tab: TabType) => {
+  if (blockKey === "addBlock") return true;
+  const base = blockKey.split('#')[0] as BlockKey;
+  if (tab === 'description') return DESCRIPTION_BLOCKS.includes(base);
+  if (tab === 'my_sheet') return MYSHEET_BLOCKS.includes(base);
+  return false;
+};
+
 // Composant interne : a accès au CopilotProvider local
 function QuoteDetailContent() {
-  const { colors, isDark } = useTheme();
-  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
+  const { colors, isDark, tokens = defaultTokens } = useTheme();
+  const styles = useMemo(() => createStyles(colors, isDark, tokens), [colors, isDark, tokens]);
   const router = useRouter();
-  const { currentStepIndex, nextStep } = useAppTourState();
+  const { isActive, currentStepIndex } = useAppTourState();
+
+  const activeStepName = TOUR_STEPS[currentStepIndex];
+  const [isAutoScrolling, setIsAutoScrolling] = React.useState(false);
+  const isScrollDisabled = (isActive && (activeStepName === 'quoteDetailIA' || activeStepName === 'quoteDetailClose')) && !isAutoScrolling;
 
 
   // Apple Intelligence glowing effect shared values
@@ -294,6 +319,75 @@ function QuoteDetailContent() {
     );
   }, [glow1X, glow1Y, glow1Scale, glow2X, glow2Y, glow2Scale, glow3X, glow3Y, glow3Scale, glow4X, glow4Y, glow4Scale]);
   const { navigateToBook, navigateToAuthor } = useSmartNavigation();
+  const renderInteractiveInterpretation = useCallback((text: string) => {
+    if (!text) return null;
+    console.log('[Client] renderInteractiveInterpretation text:', text);
+    
+    // Pattern to capture [[Type:Name|Id:id]] (case-insensitive and space-tolerant)
+    const regex = /\[\[(Livre|Auteur):\s*([^|\]]+?)\s*\|\s*id:\s*(\d+)\s*\]\]/gi;
+    const parts = [];
+    let lastIndex = 0;
+    let match;
+
+    while ((match = regex.exec(text)) !== null) {
+      const matchIndex = match.index;
+      
+      // Add preceding plain text
+      if (matchIndex > lastIndex) {
+        parts.push(text.substring(lastIndex, matchIndex));
+      }
+
+      const type = match[1];
+      const name = match[2];
+      const id = parseInt(match[3], 10);
+
+      parts.push({ type, name, id });
+      lastIndex = regex.lastIndex;
+    }
+
+    if (lastIndex < text.length) {
+      parts.push(text.substring(lastIndex));
+    }
+
+    console.log('[Client] parsed parts:', JSON.stringify(parts));
+
+    return (
+      <AppText style={styles.aiText}>
+        {parts.map((part, index) => {
+          if (typeof part === 'string') {
+            return part;
+          }
+
+          const isBook = part.type.toLowerCase() === 'livre';
+          
+          return (
+            <AppText
+              key={index}
+              style={[
+                styles.aiText,
+                { 
+                  color: isDark ? '#FFFFFF' : '#1F2937', 
+                  fontWeight: 'bold',
+                  textDecorationLine: 'underline',
+                  textDecorationStyle: 'dotted',
+                  textDecorationColor: isDark ? 'rgba(255, 255, 255, 0.4)' : 'rgba(31, 41, 55, 0.4)'
+                }
+              ]}
+              onPress={() => {
+                if (isBook) {
+                  navigateToBook(part.id);
+                } else {
+                  navigateToAuthor(part.id);
+                }
+              }}
+            >
+              {part.name}
+            </AppText>
+          );
+        })}
+      </AppText>
+    );
+  }, [isDark, styles.aiText, navigateToBook, navigateToAuthor]);
   const { quote: quoteParam, quoteId, showSavedDate } = useLocalSearchParams<{ quote?: string; quoteId?: string; showSavedDate?: string }>();
   
   // Remplacement de useData() par les hooks spécifiques
@@ -344,20 +438,46 @@ function QuoteDetailContent() {
     initialQuote?.blockData ? JSON.stringify(initialQuote.blockData) : '{}'
   );
 
+  const resolvedBookId = quote?.bookId || (typeof quote?.book === 'object' && quote?.book !== null ? quote.book.id : undefined);
+  const resolvedAuthorId = quote?.authorId || (typeof quote?.author === 'object' && quote?.author !== null ? quote.author.id : undefined);
+
   // State for rich data - using TanStack Query
-  const { data: fetchedBook } = useQuery({
-    queryKey: ['book', quote?.bookId],
-    queryFn: () => authorService.getBookById(quote!.bookId!),
-    enabled: !!quote?.bookId,
+  const { data: fetchedBook, refetch: refetchBook } = useQuery({
+    queryKey: ['book', resolvedBookId],
+    queryFn: () => authorService.getBookById(resolvedBookId!),
+    enabled: !!resolvedBookId,
     staleTime: 5 * 60 * 1000
   });
   
-  const { data: fetchedAuthor } = useQuery({
-    queryKey: ['author', quote?.authorId],
-    queryFn: () => authorService.getAuthorById(quote!.authorId!),
-    enabled: !!quote?.authorId,
+  const { data: fetchedAuthor, refetch: refetchAuthor } = useQuery({
+    queryKey: ['author', resolvedAuthorId],
+    queryFn: () => authorService.getAuthorById(resolvedAuthorId!),
+    enabled: !!resolvedAuthorId,
     staleTime: 5 * 60 * 1000
   });
+
+  const [refreshing, setRefreshing] = React.useState(false);
+  const onRefresh = React.useCallback(async () => {
+    setRefreshing(true);
+    try {
+      if (quoteId) {
+        const qId = parseInt(quoteId);
+        const freshQuote = await quoteService.getQuoteById(qId);
+        if (freshQuote) {
+          lastSavedBlockData.current = freshQuote.blockData ? JSON.stringify(freshQuote.blockData) : '{}';
+          setQuote(freshQuote);
+        }
+      }
+      await Promise.all([
+        refetchBook(),
+        refetchAuthor()
+      ]);
+    } catch (err) {
+      console.log('Failed to refresh quote detail:', err);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [quoteId, refetchBook, refetchAuthor]);
 
   // Convert undefined to null for compatibility with existing code
   const resolvedFetchedBook = fetchedBook ?? null;
@@ -370,96 +490,59 @@ function QuoteDetailContent() {
   const [customThemeText, setCustomThemeText] = React.useState('');
   const [isAnalyzing, setIsAnalyzing] = React.useState(false);
 
+  const updateThemesList = async (newThemes: string[]) => {
+    if (!quote) return;
+    const uniqueThemes = Array.from(new Set(newThemes.map(t => t.trim()).filter(Boolean)));
+    const newPrimaryTheme = uniqueThemes[0] || undefined;
+    const newAdditionalThemes = uniqueThemes.slice(1);
+    const newBlockData = { ...(quote.blockData || {}), additionalThemes: newAdditionalThemes };
+    
+    const updatedQuote: Quote = {
+      ...quote,
+      theme: newPrimaryTheme,
+      themes: uniqueThemes,
+      blockData: newBlockData
+    };
+    
+    setQuote(updatedQuote);
+    if (quote.id) {
+      const payload = {
+        theme: newPrimaryTheme,
+        themes: uniqueThemes,
+        blockData: newBlockData
+      };
+      await quoteService.updateQuote(quote.id, payload);
+      if (updateQuote) updateQuote(quote.id, payload);
+    }
+  };
+
   const removeTheme = async (themeToRemove: string) => {
     if (!quote) return;
-    const currentTheme = quote.theme;
-    const currentAdditional = quote.blockData?.additionalThemes || [];
-
-    if (currentTheme === themeToRemove) {
-      if (currentAdditional.length > 0) {
-        const newTheme = currentAdditional[0];
-        const newAdditional = currentAdditional.slice(1);
-        const newBlockData = { ...(quote.blockData || {}), additionalThemes: newAdditional };
-        const updatedQuote = { ...quote, theme: newTheme, blockData: newBlockData };
-        setQuote(updatedQuote);
-        if (quote.id) {
-          await quoteService.updateQuote(quote.id, { theme: newTheme, blockData: newBlockData });
-          if (updateQuote) updateQuote(quote.id, { theme: newTheme, blockData: newBlockData });
-        }
-      } else {
-        const updatedQuote = { ...quote, theme: undefined };
-        setQuote(updatedQuote);
-        if (quote.id) {
-          await quoteService.updateQuote(quote.id, { theme: undefined });
-          if (updateQuote) updateQuote(quote.id, { theme: undefined });
-        }
-      }
-    } else {
-      const newAdditional = currentAdditional.filter((t: string) => t !== themeToRemove);
-      const newBlockData = { ...(quote.blockData || {}), additionalThemes: newAdditional };
-      const updatedQuote = { ...quote, blockData: newBlockData };
-      setQuote(updatedQuote);
-      if (quote.id) {
-        await quoteService.updateQuote(quote.id, { blockData: newBlockData });
-        if (updateQuote) updateQuote(quote.id, { blockData: newBlockData });
-      }
-    }
+    const currentThemes = quote.themes && quote.themes.length > 0
+      ? quote.themes
+      : [quote.theme, ...(quote.blockData?.additionalThemes || [])].filter(Boolean) as string[];
+    const newThemes = currentThemes.filter((t: string) => t !== themeToRemove);
+    await updateThemesList(newThemes);
   };
 
   const addTheme = async (themeToAdd: string) => {
     if (!quote) return;
-    const currentTheme = quote.theme;
-    const currentAdditional = quote.blockData?.additionalThemes || [];
-
-    if (!currentTheme || currentTheme === 'Thème non renseigné') {
-      const updatedQuote = { ...quote, theme: themeToAdd };
-      setQuote(updatedQuote);
-      if (quote.id) {
-        await quoteService.updateQuote(quote.id, { theme: themeToAdd });
-        if (updateQuote) updateQuote(quote.id, { theme: themeToAdd });
-      }
-    } else {
-      if (currentTheme === themeToAdd || currentAdditional.includes(themeToAdd)) return;
-      const newAdditional = [...currentAdditional, themeToAdd];
-      const newBlockData = { ...(quote.blockData || {}), additionalThemes: newAdditional };
-      const updatedQuote = { ...quote, blockData: newBlockData };
-      setQuote(updatedQuote);
-      if (quote.id) {
-        await quoteService.updateQuote(quote.id, { blockData: newBlockData });
-        if (updateQuote) updateQuote(quote.id, { blockData: newBlockData });
-      }
-    }
+    const currentThemes = quote.themes && quote.themes.length > 0
+      ? quote.themes
+      : [quote.theme, ...(quote.blockData?.additionalThemes || [])].filter(Boolean) as string[];
+    if (currentThemes.includes(themeToAdd)) return;
+    const newThemes = [...currentThemes, themeToAdd];
+    await updateThemesList(newThemes);
   };
 
   const replaceTheme = async (oldTheme: string, newTheme: string) => {
     if (!quote) return;
-
-    let newPrimaryTheme = quote.theme;
-    let newAdditionalThemes = [...(quote.blockData?.additionalThemes || [])];
-
-    if (newPrimaryTheme === oldTheme) {
-      newPrimaryTheme = newTheme;
-    } else {
-      const index = newAdditionalThemes.indexOf(oldTheme);
-      if (index > -1) {
-        newAdditionalThemes[index] = newTheme;
-      } else {
-        newAdditionalThemes.push(newTheme);
-      }
-    }
-
-    const allUnique = Array.from(new Set([newPrimaryTheme, ...newAdditionalThemes].filter(Boolean) as string[]));
-    newPrimaryTheme = allUnique[0] || undefined;
-    newAdditionalThemes = allUnique.slice(1);
-
-    const newBlockData = { ...(quote.blockData || {}), additionalThemes: newAdditionalThemes };
-    const updatedQuote = { ...quote, theme: newPrimaryTheme, blockData: newBlockData };
-
-    setQuote(updatedQuote);
-    if (quote.id) {
-      await quoteService.updateQuote(quote.id, { theme: newPrimaryTheme, blockData: newBlockData });
-      if (updateQuote) updateQuote(quote.id, { theme: newPrimaryTheme, blockData: newBlockData });
-    }
+    const currentThemes = quote.themes && quote.themes.length > 0
+      ? quote.themes
+      : [quote.theme, ...(quote.blockData?.additionalThemes || [])].filter(Boolean) as string[];
+    
+    const newThemes = currentThemes.map((t: string) => t === oldTheme ? newTheme : t);
+    await updateThemesList(newThemes);
   };
 
   const handleThemeLongPress = (themeStr: string) => {
@@ -602,36 +685,20 @@ function QuoteDetailContent() {
   }, [quote?.blockData?.recommendedBooks, books]);
   const quoteTheme = quote?.theme;
   const additionalThemes = quote?.blockData?.additionalThemes || [];
-  const allThemes = Array.from(new Set([quoteTheme, ...additionalThemes].filter(Boolean) as string[]));
+  const legacyThemes = Array.from(new Set([quoteTheme, ...additionalThemes].filter(Boolean) as string[]));
+  const allThemes = quote?.themes && quote.themes.length > 0 ? quote.themes : legacyThemes;
   if (allThemes.length === 0) {
     allThemes.push('Thème non renseigné');
   }
 
   // Tab Logic
-  type TabType = 'description' | 'my_sheet';
   const [activeTab, setActiveTab] = React.useState<TabType>('description');
-
-  const DESCRIPTION_BLOCKS = ['bookInfo', 'author', 'similarBooks', 'similarAuthors'];
-  const MYSHEET_BLOCKS = ['connection', 'definition', 'notes'];
-
-  const blockOptions = QUOTE_DETAIL_BLOCK_OPTIONS.map(key => ({
-    key,
-    label: BLOCK_CONFIGS[key].label
-  }));
-
-  const isBlockInTab = (blockKey: string, tab: TabType) => {
-    if (blockKey === "addBlock") return true;
-    const base = blockKey.split('#')[0];
-    if (tab === 'description') return DESCRIPTION_BLOCKS.includes(base);
-    if (tab === 'my_sheet') return MYSHEET_BLOCKS.includes(base);
-    return false;
-  };
 
   const currentTabBlocks = (gridData || []).filter(key => isBlockInTab(key, activeTab));
 
-  const filteredBlockOptions = activeTab === 'description'
-    ? blockOptions.filter(opt => DESCRIPTION_BLOCKS.includes(opt.key))
-    : blockOptions.filter(opt => MYSHEET_BLOCKS.includes(opt.key));
+  const filteredBlockOptions = getBlockOptions(
+    activeTab === 'description' ? DESCRIPTION_BLOCKS : MYSHEET_BLOCKS
+  );
 
   React.useEffect(() => {
     if (quote?.id) {
@@ -687,12 +754,31 @@ function QuoteDetailContent() {
   }, []);
 
   const onClose = () => {
+    const { isActive, currentStepIndex, nextStep } = useAppTourState.getState();
     const activeStepName = TOUR_STEPS[currentStepIndex];
-    if (activeStepName === 'quoteDetailClose') {
+    if (isActive && activeStepName === 'quoteDetailIA') {
+      // Étape 5 : l'utilisateur ne peut pas fermer la modale
+      return;
+    }
+    if (isActive && activeStepName === 'quoteDetailClose') {
       nextStep();
     }
     router.back();
   };
+
+  React.useEffect(() => {
+    const backSubscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      const { isActive, currentStepIndex } = useAppTourState.getState();
+      const activeStepName = TOUR_STEPS[currentStepIndex];
+      if (isActive && (activeStepName === 'quoteDetailIA' || activeStepName === 'quoteDetailClose')) {
+        return true; // Empêche la fermeture via le bouton physique retour
+      }
+      return false;
+    });
+    return () => backSubscription.remove();
+  }, []);
+
+  const { isNotesFocused, setIsNotesFocused, notesEditorRef, keyboardHeight } = useKeyboardToolbar();
 
   const [isResourceSearchModalVisible, setResourceSearchModalVisible] = React.useState(false);
   const [currentConnectionBlockId, setCurrentConnectionBlockId] = React.useState<string | null>(null);
@@ -721,15 +807,37 @@ function QuoteDetailContent() {
       setCurrentConnectionBlockId(blockId);
       setResourceSearchModalVisible(true);
     },
-  }), [quote, resolvedFetchedBook, resolvedFetchedAuthor, handleUpdateBlockData, navigateToBook, navigateToAuthor]);
+    notesEditorRef,
+    onNotesFocusChange: setIsNotesFocused,
+  }), [quote, resolvedFetchedBook, resolvedFetchedAuthor, handleUpdateBlockData, navigateToBook, navigateToAuthor, notesEditorRef, setIsNotesFocused]);
+
+  const [isLikersModalVisible, setIsLikersModalVisible] = React.useState(false);
+  const [likers, setLikers] = React.useState<any[]>([]);
+  const [isLoadingLikers, setIsLoadingLikers] = React.useState(false);
 
   const handleToggleLike = () => {
     if (!quote) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setQuote((currentQuote: Quote | undefined) => {
       if (!currentQuote) return currentQuote;
       return { ...currentQuote, isLiked: !currentQuote.isLiked, likesCount: currentQuote.isLiked ? currentQuote.likesCount - 1 : currentQuote.likesCount + 1 };
     });
     toggleLikeQuote(quote.id);
+  };
+
+  const handleLongPressHeart = async () => {
+    if (!quote) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    setIsLikersModalVisible(true);
+    setIsLoadingLikers(true);
+    try {
+      const data = await quoteService.getQuoteLikers(quote.id);
+      setLikers(data);
+    } catch (err) {
+      console.log('Error fetching likers:', err);
+    } finally {
+      setIsLoadingLikers(false);
+    }
   };
 
   const handleShare = async () => {
@@ -752,13 +860,22 @@ function QuoteDetailContent() {
 
   // Enregistre le handler de scroll ET la ref Reanimated pour que le tooltip
   // puisse scroller via le UI thread (scrollTo Reanimated) avant goToNext
+  // Auto-scroll pour centrer le bloc IA au milieu de l'ecran lors de l'etape 5
   React.useEffect(() => {
-    registerModalScrollHandler((y, animated = true) => {
-      scrollableRef.current?.scrollTo({ y, animated });
-    });
-    registerModalScrollRef(scrollableRef as any);
-    return () => unregisterModalScrollHandler();
-  }, [scrollableRef]);
+    if (quote && isActive && activeStepName === 'quoteDetailIA') {
+      const timer = setTimeout(() => {
+        setIsAutoScrolling(true);
+        scrollableRef.current?.scrollTo({ y: 220, animated: true });
+        setTimeout(() => setIsAutoScrolling(false), 600);
+      }, 250);
+      return () => clearTimeout(timer);
+    } else if (isActive && activeStepName === 'quoteDetailClose') {
+      const timer = setTimeout(() => {
+        scrollableRef.current?.scrollTo({ y: 0, animated: true });
+      }, 100);
+      return () => clearTimeout(timer);
+    }
+  }, [quote, isActive, activeStepName, scrollableRef]);
 
 
 
@@ -767,6 +884,16 @@ function QuoteDetailContent() {
   const [isWordSelectionModalVisible, setWordSelectionModalVisible] = React.useState(false);
   const [currentDefinitionBlockId, setCurrentDefinitionBlockId] = React.useState<string | null>(null);
   const [showEditModal, setShowEditModal] = React.useState(false);
+
+  const currentDefinitions = useMemo(() => {
+    return getBlockDataArray<Definition>(quote?.blockData, currentDefinitionBlockId);
+  }, [currentDefinitionBlockId, quote?.blockData]);
+
+  const currentTerms = useMemo(() => {
+    return currentDefinitions
+      .filter((d): d is Definition => Boolean(d && typeof d.term === 'string'))
+      .map(d => d.term.toLowerCase());
+  }, [currentDefinitions]);
 
   const handleWordsSelected = async (words: string[]) => {
     if (!currentDefinitionBlockId) return;
@@ -794,12 +921,14 @@ function QuoteDetailContent() {
   const openAddBlockModal = () => setAddBlockModalVisible(true);
   const closeAddBlockModal = () => setAddBlockModalVisible(false);
 
-  const handleAddBlock = (blockKey: string) => {
-    const newLayout = [...gridData.filter(x => x !== "addBlock"), `${blockKey}#${Date.now()}`, "addBlock"];
-    setGridData(newLayout);
-    if (quote?.id) updateBlockLayout(quote.id, "quote", newLayout);
+  const handleAddBlock = useCallback((blockKey: string) => {
+    setGridData(prev => {
+      const newLayout = [...prev.filter(x => x !== "addBlock"), `${blockKey}#${Date.now()}`, "addBlock"];
+      if (quote?.id) updateBlockLayout(quote.id, "quote", newLayout);
+      return newLayout;
+    });
     closeAddBlockModal();
-  };
+  }, [quote?.id, updateBlockLayout]);
 
   const handleToggleSave = async () => {
     if (!quote) return;
@@ -841,9 +970,11 @@ function QuoteDetailContent() {
     if (itemToRemove === "addBlock") return;
 
     // 1. Update Layout
-    const newLayout = gridData.filter(x => x !== itemToRemove);
-    setGridData(newLayout);
-    if (quote?.id) updateBlockLayout(quote.id, "quote", newLayout);
+    setGridData(prev => {
+      const newLayout = prev.filter(x => x !== itemToRemove);
+      if (quote?.id) updateBlockLayout(quote.id, "quote", newLayout);
+      return newLayout;
+    });
 
     // 2. Cleanup blockData
     setQuote((current: Quote | undefined) => {
@@ -854,14 +985,44 @@ function QuoteDetailContent() {
       const updates: Partial<Quote> = { blockData: newBlockData };
       return { ...current, ...updates };
     });
-  }, [gridData, quote?.id, updateBlockLayout]);
+  }, [quote?.id, updateBlockLayout]);
+
+  const handleOrderChange = useCallback((fromIndex: number, toIndex: number) => {
+    if (fromIndex === toIndex) return;
+    setGridData(prev => {
+      const tabItems = prev.filter(key => isBlockInTab(key, activeTab));
+      if (fromIndex < 0 || fromIndex >= tabItems.length || toIndex < 0 || toIndex >= tabItems.length) {
+        return prev;
+      }
+
+      const newTabItems = [...tabItems];
+      const [moved] = newTabItems.splice(fromIndex, 1);
+      newTabItems.splice(toIndex, 0, moved);
+
+      const newMasterList: string[] = [];
+      let subIndex = 0;
+      for (const item of prev) {
+        if (isBlockInTab(item, activeTab)) {
+          if (subIndex < newTabItems.length) {
+            newMasterList.push(newTabItems[subIndex]);
+            subIndex++;
+          }
+        } else {
+          newMasterList.push(item);
+        }
+      }
+
+      if (quote?.id) updateBlockLayout(quote.id, "quote", newMasterList);
+      return newMasterList;
+    });
+  }, [activeTab, quote?.id, updateBlockLayout]);
 
   const renderGridItem = useCallback<SortableGridRenderItem<string>>(({ item }) => {
     if (item === "addBlock") {
       return (
         <TouchableOpacity style={styles.placeholderSection} onPress={openAddBlockModal}>
           <Plus size={20} color={colors.textTertiary} style={styles.placeholderIcon} />
-          <Text style={styles.placeholderText}>Ajouter un bloc</Text>
+          <AppText style={styles.placeholderText}>Ajouter un bloc</AppText>
         </TouchableOpacity>
       );
     }
@@ -878,57 +1039,68 @@ function QuoteDetailContent() {
   if (!quote) return null;
 
   return (
+    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       <View style={styles.container}>
-      <TouchableOpacity
-        style={styles.backdrop}
-        activeOpacity={1}
-        onPress={onClose}
-      />
-      <View style={styles.modalView}>
-        <View style={styles.handleBar} />
+        {/* Header */}
+        <View style={styles.header} onTouchStart={Keyboard.dismiss}>
+          <AppText style={styles.headerTitle}>Détails de la citation</AppText>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+            {quote.user && quote.user?.id !== currentUser?.id ? (
+              <TouchableOpacity style={styles.closeButton} onPress={handleToggleSave}>
+                <Bookmark
+                  size={20}
+                  color={quote.isSaved ? colors.primary : colors.textTertiary}
+                  fill={quote.isSaved ? colors.primary : 'none'}
+                />
+              </TouchableOpacity>
+            ) : (
+              <TouchableOpacity style={styles.closeButton} onPress={handleDeleteQuote}>
+                <Trash2 size={20} color={colors.error} />
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity style={styles.closeButton} onPress={() => setShowEditModal(true)}>
+              <Edit3 size={20} color={colors.textTertiary} />
+            </TouchableOpacity>
+            <InteractiveTooltip
+              text="Appuyez sur cette croix pour fermer la fiche et revenir à votre liste de citations."
+              stepName="quoteDetailClose"
+              placement="bottom"
+              allowChildInteraction={true}
+            >
+              <TouchableOpacity style={styles.closeButton} onPress={onClose} activeOpacity={0.7}>
+                <X size={24} color={colors.textTertiary} />
+              </TouchableOpacity>
+            </InteractiveTooltip>
+          </View>
+        </View>
 
         <Animated.ScrollView
           ref={scrollableRef}
+          scrollEnabled={!isScrollDisabled}
           style={styles.content}
-          contentContainerStyle={styles.contentContainer}
+          contentContainerStyle={[
+            styles.contentContainer,
+            { paddingBottom: 32 + (isNotesFocused ? 64 : 0) }
+          ]}
+          contentInset={{ bottom: keyboardHeight + (isNotesFocused ? 64 : 0) }}
+          scrollIndicatorInsets={{ bottom: keyboardHeight + (isNotesFocused ? 64 : 0) }}
           showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          automaticallyAdjustKeyboardInsets={false}
+          keyboardDismissMode="on-drag"
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+              colors={[colors.primary]}
+              tintColor={colors.primary}
+            />
+          }
         >
-          {/* Header */}
-          <View style={styles.header}>
-            <Text style={styles.headerTitle}>Détails de la citation</Text>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-              {quote.user && quote.user?.id !== currentUser?.id ? (
-                <TouchableOpacity style={styles.closeButton} onPress={handleToggleSave}>
-                  <Bookmark
-                    size={20}
-                    color={quote.isSaved ? colors.primary : colors.textTertiary}
-                    fill={quote.isSaved ? colors.primary : 'none'}
-                  />
-                </TouchableOpacity>
-              ) : (
-                <TouchableOpacity style={styles.closeButton} onPress={handleDeleteQuote}>
-                  <Trash2 size={20} color={colors.warning} />
-                </TouchableOpacity>
-              )}
-              <TouchableOpacity style={styles.closeButton} onPress={() => setShowEditModal(true)}>
-                <Edit3 size={20} color={colors.textTertiary} />
-              </TouchableOpacity>
-              <InteractiveTooltip
-                text="Appuyez sur cette croix pour fermer la fiche et revenir à votre liste de citations."
-                stepName="quoteDetailClose"
-                placement="bottom"
-                allowChildInteraction={true}
-              >
-                <TouchableOpacity style={styles.closeButton} onPress={onClose} activeOpacity={0.7}>
-                  <X size={24} color={colors.textTertiary} />
-                </TouchableOpacity>
-              </InteractiveTooltip>
-            </View>
-          </View>
-
-          {/* Quote Section */}
-
-          <View style={styles.section}>
+          <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
+            <View>
+              {/* Quote Section */}
+              <View style={styles.section}>
             <Svg width={40} height={40} viewBox="0 0 24 24" fill="none">
               <Path
                 d="M14.017 21v-7.391c0-5.704 3.731-9.57 8.983-10.609l.995 2.151c-2.432.917-3.995 3.638-3.995 5.849h4v10h-9.983zm-14.017 0v-7.391c0-5.704 3.748-9.57 9-10.609l.996 2.151c-2.433.917-3.996 3.638-3.996 5.849h3.983v10h-9.983z"
@@ -936,7 +1108,7 @@ function QuoteDetailContent() {
                 opacity={0.2}
               />
             </Svg>
-            <Text style={styles.quoteText}>{quote.text}</Text>
+            <AppText style={[styles.quoteText, getDynamicQuoteFontSize(quote.text, true)]}>{quote.text}</AppText>
 
             <View style={styles.quoteMetaFooter}>
               <View style={{ flex: 1 }}>
@@ -946,9 +1118,9 @@ function QuoteDetailContent() {
                   disabled={isBookNull}
                 >
                   <BookOpen size={16} color={colors.textTertiary} />
-                  <Text style={[styles.metaTextBook, isBookNull && { color: colors.textSecondary }]}>
+                  <AppText style={[styles.metaTextBook, isBookNull && { color: colors.textSecondary }]}>
                     {quoteBookTitle}
-                  </Text>
+                  </AppText>
                 </TouchableOpacity>
 
                 <TouchableOpacity
@@ -957,24 +1129,24 @@ function QuoteDetailContent() {
                   disabled={isAuthorNull}
                 >
                   <UserIcon size={16} color={colors.textTertiary} />
-                  <Text style={styles.metaTextAuthor}>{quoteAuthorName}</Text>
+                  <AppText style={styles.metaTextAuthor}>{quoteAuthorName}</AppText>
                 </TouchableOpacity>
 
                 {quote.user && (
                   <TouchableOpacity style={styles.metaRow} onPress={() => router.navigate(`/user-profile?username=${quote.user?.username}`)}>
-                    <UserAvatar
+                    <Avatar
                       user={quote.user}
                       size={16}
                       style={styles.publisherAvatar}
                     />
-                    <Text style={styles.metaTextPublisher}>Publié par <Text style={styles.publisherUsername}>@{quote.user.username}</Text></Text>
+                    <AppText style={styles.metaTextPublisher}>Publié par <AppText style={styles.publisherUsername}>@{quote.user.username}</AppText></AppText>
                   </TouchableOpacity>
                 )}
 
                 {(quote.date || quote.savedAt) && (
                   <View style={styles.metaRow}>
                     <Calendar size={16} color={colors.textTertiary} />
-                    <Text style={styles.metaTextDate}>{formatAbsoluteDate(showSavedDate && quote.savedAt ? quote.savedAt : quote.date)}</Text>
+                    <AppText style={styles.metaTextDate}>{formatAbsoluteDate(showSavedDate && quote.savedAt ? quote.savedAt : quote.date)}</AppText>
                   </View>
                 )}
               </View>
@@ -987,7 +1159,7 @@ function QuoteDetailContent() {
                     onPress={() => router.navigate({ pathname: '/theme-detail', params: { themeName: themeStr } })}
                     onLongPress={() => handleThemeLongPress(themeStr)}
                   >
-                    <Text style={styles.themeBadgeValue}>{themeStr}</Text>
+                    <AppText style={styles.themeBadgeValue}>{themeStr}</AppText>
                   </TouchableOpacity>
                 ))}
                 <TouchableOpacity
@@ -1002,32 +1174,40 @@ function QuoteDetailContent() {
                 </TouchableOpacity>
               </View>
             </View>
-          </View>
 
-          {/* Actions */}
-          <View style={styles.actions}>
-            <TouchableOpacity
-              style={styles.actionButton}
-              onPress={handleToggleLike}
-            >
-              <Heart
-                size={20}
-                color={quote.isLiked ? colors.primary : colors.textTertiary}
-                fill={quote.isLiked ? colors.primary : 'none'}
-              />
-              <Text
-                style={[
-                  styles.actionText,
-                  quote.isLiked && styles.actionTextActive,
-                ]}
+            {/* Actions intégrées dans la card */}
+            <View style={styles.quoteCardActions}>
+              <TouchableOpacity
+                style={styles.actionButton}
+                onPress={handleToggleLike}
+                onLongPress={handleLongPressHeart}
+                delayLongPress={250}
+                activeOpacity={0.7}
               >
-                {quote.likesCount}
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.actionButton} onPress={handleShare}>
-              <Share2 size={20} color={colors.textTertiary} />
-              <Text style={styles.actionText}>Partager</Text>
-            </TouchableOpacity>
+                <Heart
+                  size={18}
+                  color={quote.isLiked ? colors.primary : colors.textTertiary}
+                  fill={quote.isLiked ? colors.primary : 'none'}
+                />
+                <AppText
+                  style={[
+                    styles.actionText,
+                    quote.isLiked && styles.actionTextActive,
+                  ]}
+                >
+                  {quote.likesCount}
+                </AppText>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.actionButton}
+                onPress={handleShare}
+                activeOpacity={0.7}
+              >
+                <Share2 size={18} color={colors.textTertiary} />
+                <AppText style={styles.actionText}>Partager</AppText>
+              </TouchableOpacity>
+            </View>
           </View>
 
           {/* AI Interpretation */}
@@ -1057,15 +1237,15 @@ function QuoteDetailContent() {
                 {isAnalyzing ? (
                   <View style={{ alignItems: 'center', justifyContent: 'center', paddingVertical: 16 }}>
                     <ActivityIndicator color={colors.primary} size="small" style={{ marginBottom: 10 }} />
-                    <Text style={[styles.aiText, { fontStyle: 'italic', color: colors.textSecondary }]}>
+                    <AppText style={[styles.aiText, { fontStyle: 'italic', color: colors.textSecondary }]}>
                       Analyse littéraire par {"l'IA"} en cours...
-                    </Text>
+                    </AppText>
                   </View>
                 ) : aiInterpretation ? (
                   <>
                     <View style={styles.aiHeader}>
                       <Sparkles size={16} color={colors.primary} />
-                      <Text style={styles.aiTitle}>Interprétation IA</Text>
+                      <AppText variant="h3" style={styles.aiTitle}>Interprétation IA</AppText>
                       {__DEV__ && (
                         <TouchableOpacity
                           onPress={(e) => {
@@ -1074,17 +1254,18 @@ function QuoteDetailContent() {
                           }}
                           style={{ marginLeft: 'auto', padding: 4 }}
                         >
-                          <Text style={{ fontSize: 12, color: colors.primary, fontWeight: '600' }}>Régénérer</Text>
+                          <AppText style={{ fontSize: 12, color: colors.primary, fontWeight: '600' }}>Régénérer</AppText>
                         </TouchableOpacity>
                       )}
                     </View>
-                    <Text style={styles.aiText}>{aiInterpretation}</Text>
+                    {renderInteractiveInterpretation(aiInterpretation)}
 
                     {recommendedBooks && recommendedBooks.length > 0 && (
                       <View style={styles.recContainer} onStartShouldSetResponder={() => true}>
-                        <Text style={styles.recHeaderTitle}>Lectures recommandées par {"l'IA"}</Text>
+                        <AppText variant="h3" style={styles.recHeaderTitle}>Lectures recommandées par {"l'IA"}</AppText>
                         <ScrollView
                           horizontal
+                          scrollEnabled={!isScrollDisabled}
                           showsHorizontalScrollIndicator={false}
                           contentContainerStyle={styles.recScrollContent}
                           style={styles.recScrollView}
@@ -1119,17 +1300,17 @@ function QuoteDetailContent() {
                                 ) : (
                                   <View style={styles.recBookCoverFallback}>
                                     <BookOpen size={24} color={colors.primary} />
-                                    <Text numberOfLines={3} style={styles.fallbackCoverTitle}>
+                                    <AppText numberOfLines={3} style={styles.fallbackCoverTitle}>
                                       {bookItem.title}
-                                    </Text>
+                                    </AppText>
                                   </View>
                                 )}
-                                <Text numberOfLines={2} style={styles.recBookTitle}>
+                                <AppText numberOfLines={2} style={styles.recBookTitle}>
                                   {bookItem.title}
-                                </Text>
-                                <Text numberOfLines={1} style={styles.recBookAuthor}>
+                                </AppText>
+                                <AppText numberOfLines={1} style={styles.recBookAuthor}>
                                   {bookItem.author}
-                                </Text>
+                                </AppText>
                               </TouchableOpacity>
                             );
                           })}
@@ -1142,10 +1323,10 @@ function QuoteDetailContent() {
                 ) : (
                   <View style={{ alignItems: 'center', justifyContent: 'center', paddingVertical: 16 }}>
                     <Sparkles size={28} color={colors.primary} style={{ marginBottom: 8, opacity: 0.8 }} />
-                    <Text style={[styles.aiTitle, { marginBottom: 6, fontSize: 15 }]}>Analyse Littéraire par {"l'IA"}</Text>
-                    <Text style={[styles.aiText, { textAlign: 'center', color: colors.textSecondary, marginBottom: 14, fontSize: 13, lineHeight: 18 }]}>
+                    <AppText variant="h2" style={[styles.aiTitle, { marginBottom: 6 }]}>Analyse Littéraire par {"l'IA"}</AppText>
+                    <AppText style={[styles.aiText, { textAlign: 'center', color: colors.textSecondary, marginBottom: 14, fontSize: 13, lineHeight: 18 }]}>
                       Laissez notre IA analyser la profondeur de cette citation et extraire ses thèmes clés.
-                    </Text>
+                    </AppText>
                     <TouchableOpacity
                       style={{
                         backgroundColor: colors.primary,
@@ -1167,7 +1348,7 @@ function QuoteDetailContent() {
                       }}
                     >
                       <Sparkles size={15} color="#FFFFFF" />
-                      <Text style={{ color: '#FFFFFF', fontWeight: '600', fontSize: 13 }}>Analyser la citation</Text>
+                      <AppText style={{ color: '#FFFFFF', fontWeight: '600', fontSize: 13 }}>Analyser la citation</AppText>
                     </TouchableOpacity>
                   </View>
                 )}
@@ -1178,31 +1359,17 @@ function QuoteDetailContent() {
 
 
           {/* TABS */}
-          <View style={styles.tabContainer}>
-            <TouchableOpacity
-              style={[styles.tabButton, activeTab === 'description' && styles.activeTabButton]}
-              onPress={() => setActiveTab('description')}
-            >
-              <Text style={[styles.tabText, activeTab === 'description' && styles.activeTabText]}>Description</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.tabButton, activeTab === 'my_sheet' && styles.activeTabButton]}
-              onPress={() => setActiveTab('my_sheet')}
-            >
-              <Text style={[styles.tabText, activeTab === 'my_sheet' && styles.activeTabText]}>Ma fiche</Text>
-            </TouchableOpacity>
-          </View>
-
-          {/* Tab Content */}
-          <View style={styles.gridSection}>
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>
-                {activeTab === 'description' ? 'Détails' : 'Mon espace personnel'}
-              </Text>
-            </View>
-
+          <DetailSectionGroup
+            tabs={[
+              { id: 'description', label: 'Description' },
+              { id: 'my_sheet', label: 'Ma fiche' },
+            ]}
+            activeTab={activeTab}
+            onTabChange={(tabId) => setActiveTab(tabId as any)}
+            onAddBlockPress={activeTab === 'my_sheet' ? openAddBlockModal : undefined}
+          >
             {activeTab === 'description' ? (
-              <View style={{ gap: 10 }}>
+              <View style={{ gap: 6 }}>
                 {DESCRIPTION_BLOCKS.map(blockKey => (
                   <BlockDispatcher
                     key={blockKey}
@@ -1212,46 +1379,31 @@ function QuoteDetailContent() {
                 ))}
               </View>
             ) : (
-              <>
-                <Sortable.Grid
-                  columns={1}
-                  data={currentTabBlocks}
-                  renderItem={renderGridItem}
-                  rowGap={10}
-                  columnGap={10}
-                  scrollableRef={scrollableRef}
-                  autoScrollEnabled={true}
-                  autoScrollActivationOffset={75}
-                  onOrderChange={(params) => {
-                    const { fromIndex, toIndex } = params as { fromIndex: number; toIndex: number };
-                    const newSubOrder = [...currentTabBlocks];
-                    const [moved] = newSubOrder.splice(fromIndex, 1);
-                    newSubOrder.splice(toIndex, 0, moved);
+              <Sortable.Grid
+                columns={1}
+                data={currentTabBlocks}
+                renderItem={renderGridItem}
+                rowGap={6}
+                columnGap={6}
+                scrollableRef={scrollableRef}
+                autoScrollEnabled={true}
+                autoScrollActivationOffset={75}
+                onOrderChange={(params) => {
+                  const { fromIndex, toIndex } = params as { fromIndex: number; toIndex: number };
+                  handleOrderChange(fromIndex, toIndex);
+                }}
+              />
+            )}
+          </DetailSectionGroup>
 
-                    const newMasterList: string[] = [];
-                    let subIndex = 0;
-                    for (const item of gridData) {
-                      if (isBlockInTab(item, activeTab)) {
-                        if (subIndex < newSubOrder.length) {
-                          newMasterList.push(newSubOrder[subIndex]);
-                          subIndex++;
-                        }
-                      } else {
-                        newMasterList.push(item);
-                      }
-                    }
-
-                    setGridData(newMasterList);
-                    if (quote?.id) updateBlockLayout(quote.id, "quote", newMasterList);
-                  }}
-                />
-                <AddBlockModal visible={isAddBlockModalVisible} onClose={closeAddBlockModal} onSelect={handleAddBlock} options={filteredBlockOptions} />
+          <AddBlockModal visible={isAddBlockModalVisible} onClose={closeAddBlockModal} onSelect={handleAddBlock} options={filteredBlockOptions} />
 
                 <WordSelectionModal
                   visible={isWordSelectionModalVisible}
                   onClose={() => setWordSelectionModalVisible(false)}
                   onConfirm={handleWordsSelected}
                   quoteText={quote.text}
+                  initialSelectedWords={currentTerms}
                 />
 
                 <ResourceSearchModal
@@ -1259,11 +1411,15 @@ function QuoteDetailContent() {
                   onClose={() => setResourceSearchModalVisible(false)}
                   onSelect={handleResourceSelected}
                 />
-              </>
-            )}
-          </View>
-
+            </View>
+          </TouchableWithoutFeedback>
         </Animated.ScrollView>
+
+        <NotesKeyboardToolbar
+          isNotesFocused={isNotesFocused}
+          keyboardHeight={keyboardHeight}
+          notesEditorRef={notesEditorRef}
+        />
 
         <AIChatModal
           visible={isAIChatVisible}
@@ -1316,7 +1472,7 @@ function QuoteDetailContent() {
           >
             <View style={styles.themeSelectorContainer}>
               <View style={styles.themeSelectorHeader}>
-                <Text style={styles.themeSelectorTitle}>Changer le thème</Text>
+                <AppText style={styles.themeSelectorTitle}>Changer le thème</AppText>
                 <TouchableOpacity onPress={() => setThemeSelectorVisible(false)}>
                   <X size={20} color={colors.textSecondary} />
                 </TouchableOpacity>
@@ -1374,7 +1530,7 @@ function QuoteDetailContent() {
                         }
                       }}
                     >
-                      <Text style={[styles.themeOptionText, isSelected && styles.themeOptionTextSelected]}>{theme}</Text>
+                      <AppText style={[styles.themeOptionText, isSelected && styles.themeOptionTextSelected]}>{theme}</AppText>
                       {isSelected && <CheckCircle2 size={18} color={colors.primary} />}
                     </TouchableOpacity>
                   );
@@ -1384,8 +1540,20 @@ function QuoteDetailContent() {
           </TouchableOpacity>
         </Modal>
 
+        {/* Likers Modal */}
+        <UserListModal
+          visible={isLikersModalVisible}
+          onClose={() => setIsLikersModalVisible(false)}
+          title={`Aimé par ${quote?.likesCount ? `(${quote.likesCount})` : ''}`}
+          icon={<Heart size={20} color={colors.primary} fill={colors.primary} />}
+          users={likers}
+          isLoading={isLoadingLikers}
+          emptyText="Personne n'a encore aimé cette citation."
+        />
+
+        <AppTourOverlay isInsideModalContainer={true} />
       </View>
-    </View>
+    </SafeAreaView>
   );
 }
 
@@ -1394,37 +1562,21 @@ export default function QuoteDetailModal() {
   return <QuoteDetailContent />;
 }
 
-const createStyles = (colors: ThemeColors, isDark?: boolean) => StyleSheet.create({
+const createStyles = (colors: ThemeColors, isDark: boolean, tokens: any = defaultTokens) => StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
   container: {
     flex: 1,
-    justifyContent: 'flex-end'
-  },
-  backdrop: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: 'transparent',
-  },
-  modalView: {
     backgroundColor: colors.background,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    height: Dimensions.get('window').height * 0.9,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    paddingTop: 12,
-  },
-  handleBar: {
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: colors.surfaceHighlight,
-    alignSelf: 'center',
-    marginBottom: 8,
   },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 16,
+    paddingTop: 16,
     paddingBottom: 16,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
@@ -1498,6 +1650,7 @@ const createStyles = (colors: ThemeColors, isDark?: boolean) => StyleSheet.creat
     alignItems: 'center',
     padding: 24,
   },
+
   themeSelectorContainer: {
     width: '100%',
     maxHeight: '80%',
@@ -1572,11 +1725,13 @@ const createStyles = (colors: ThemeColors, isDark?: boolean) => StyleSheet.creat
     marginTop: 4,
   },
   metaTextBook: {
-    color: colors.primary,
-    fontSize: 13,
+    color: colors.text,
+    fontFamily: tokens.typography.fontFamily.display,
+    fontSize: 16,
+    fontWeight: '600',
   },
   metaTextAuthor: {
-    color: colors.textSecondary,
+    color: colors.primary,
     fontSize: 13,
   },
   metaTextDate: {
@@ -1606,31 +1761,33 @@ const createStyles = (colors: ThemeColors, isDark?: boolean) => StyleSheet.creat
   },
   publisherUsername: {
     color: colors.text,
+    fontSize: 13,
     fontWeight: '500',
   },
-  actions: {
-    flexDirection: 'row',
-    gap: 12,
-    marginBottom: 16,
-  },
-  actionButton: {
-    flex: 1,
+  quoteCardActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 10,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.surfaceHighlight,
-    borderRadius: 12,
+    justifyContent: 'flex-start',
+    gap: 20,
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: colors.surfaceHighlight,
+  },
+  actionButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 4,
   },
   actionText: {
     fontSize: 13,
+    fontWeight: '500',
     color: colors.textSecondary,
   },
   actionTextActive: {
     color: colors.primary,
+    fontWeight: '600',
   },
   aiSectionWrapper: {
     position: 'relative',
@@ -1661,8 +1818,7 @@ const createStyles = (colors: ThemeColors, isDark?: boolean) => StyleSheet.creat
     marginBottom: 12,
   },
   aiTitle: {
-    fontSize: 14,
-    fontWeight: '600',
+    fontWeight: '700',
     color: colors.primary,
   },
   aiText: {
@@ -1677,11 +1833,10 @@ const createStyles = (colors: ThemeColors, isDark?: boolean) => StyleSheet.creat
     paddingTop: 12,
   },
   recHeaderTitle: {
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: 16,
+    fontWeight: '700',
     color: colors.textSecondary,
     marginBottom: 8,
-    textTransform: 'uppercase',
     letterSpacing: 0.5,
   },
   recScrollView: {

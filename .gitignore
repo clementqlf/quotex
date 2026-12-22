@@ -22,7 +22,6 @@ node_modules/
 .expo/
 .expo-shared/
 .DS_Store
-ios/
 android/
 
 # Android caches and build dirs
@@ -39,3 +38,8 @@ android/app/.cxx/
 
 # Migration scripts - Service Role Key (NE JAMAIS COMMITER)
 /supabase/migrations/.env.local
+
+.env.local
+sentry.properties
+!ios/sentry.properties
+!/sentry.properties

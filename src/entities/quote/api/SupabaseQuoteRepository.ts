@@ -36,19 +36,24 @@ export class SupabaseQuoteRepository implements IQuoteRepository {
   }
 
   private mapQuoteFromServer(q: any): Quote {
+    const parsedBlockData = parseJsonField<Record<string, any>>(q.blockData) || {};
+    const fallbackThemes = q.theme ? [q.theme, ...(parsedBlockData.additionalThemes || [])].filter(Boolean) : [];
     return {
         id: q.id,
         text: q.text,
         book: q.book,
         author: q.author,
+        bookId: q.bookId || q.book_id || (q.book && typeof q.book === 'object' ? q.book.id : undefined),
+        authorId: q.authorId || q.author_id || (q.author && typeof q.author === 'object' ? q.author.id : undefined),
         theme: q.theme,
+        themes: q.themes || fallbackThemes,
         likesCount: q.likesCount || 0,
         isLiked: q.isLiked || false,
         date: q.date || new Date().toISOString(),
         time: q.date ? new Date(q.date).toLocaleDateString() : "Aujourd'hui",
         isSaved: q.isSaved || false,
         comments: q.comments || 0,
-        blockData: parseJsonField<Record<string, any>>(q.blockData) || {},
+        blockData: parsedBlockData,
         user: q.user,
         aiInterpretation: q.aiInterpretation,
         isPublic: q.isPublic,
@@ -59,21 +64,29 @@ export class SupabaseQuoteRepository implements IQuoteRepository {
   private async seedDataIfNeeded(): Promise<void> {
     const storedQuotes = await StorageService.getItem<Quote[]>(STORAGE_KEYS.QUOTES);
     if (!storedQuotes) {
-        const initialQuotes = [...localQuotesDB, ...globalQuotesDB].map(q => ({
-            id: q.id,
-            text: q.text,
-            book: q.book,
-            author: q.author,
-            theme: (q as any).theme || undefined,
-            likesCount: (q as any).likesCount || ((q as any).likes && typeof (q as any).likes === 'number' ? (q as any).likes : 0),
-            likes: [],
-            isLiked: q.isLiked,
-            user: (q as any).user || { id: "00000000-0000-0000-0000-000000000000", name: "Quotex", username: "quotex" },
-            date: (q as any).date || (q as any).time,
-            isSaved: (q as any).isSaved,
-            comments: (q as any).comments,
-            blockData: (q as any).blockData || {},
-        } as Quote));
+        const initialQuotes = [...localQuotesDB, ...globalQuotesDB].map(q => {
+            const blockData = (q as any).blockData || {};
+            const theme = (q as any).theme || undefined;
+            const themes = (q as any).themes || (theme ? [theme, ...(blockData.additionalThemes || [])].filter(Boolean) : []);
+            return {
+                id: q.id,
+                text: q.text,
+                book: q.book,
+                author: q.author,
+                bookId: (q as any).bookId || (q.book && typeof q.book === 'object' ? (q.book as any).id : undefined),
+                authorId: (q as any).authorId || (q.author && typeof q.author === 'object' ? (q.author as any).id : undefined),
+                theme,
+                themes,
+                likesCount: (q as any).likesCount || ((q as any).likes && typeof (q as any).likes === 'number' ? (q as any).likes : 0),
+                likes: [],
+                isLiked: q.isLiked,
+                user: (q as any).user || { id: "00000000-0000-0000-0000-000000000000", name: "Quotex", username: "quotex" },
+                date: (q as any).date || (q as any).time,
+                isSaved: (q as any).isSaved,
+                comments: (q as any).comments,
+                blockData,
+            } as Quote;
+        });
         await StorageService.setItem(STORAGE_KEYS.QUOTES, initialQuotes);
     }
   }
@@ -144,13 +157,15 @@ export class SupabaseQuoteRepository implements IQuoteRepository {
   }
 
   /**
-   * Crée une citation sur le serveur via /sync-quotes.
+   * Crée une citation sur le serveur.
+   * - Si author ET book sont fournis : utilise /sync-quotes pour le matching Inventaire.
+   * - Sinon : utilise POST /quotes directement (sync-quotes refuse les citations sans author+book).
    * L'application appelante (QuoteUseCases) gère la file d'attente hors-ligne.
    * @param text {string} Contenu de la citation
    * @param book {string} Titre optionnel du livre
    * @param author {string} Nom optionnel de l'auteur
    */
-  async createQuote(text: string, book?: string | null, author?: string | null): Promise<Quote> {
+  async createQuote(text: string, book?: string | null, author?: string | null, idempotencyKey?: string): Promise<Quote> {
     const tempId = Date.now();
     const createdAt = new Date().toISOString();
     const user = await authService.getUser();
@@ -159,8 +174,37 @@ export class SupabaseQuoteRepository implements IQuoteRepository {
     
     const cleanBook = book && book.trim() !== '' && book.trim() !== 'Livre inconnu' ? book.trim() : null;
     const cleanAuthor = author && author.trim() !== '' && author.trim() !== 'Auteur inconnu' ? author.trim() : null;
+
+    // /sync-quotes explicitly skips quotes missing author OR book (Inventaire matching requires both).
+    // In that case, fall back to the direct POST /quotes endpoint which supports text-only quotes.
+    if (!cleanAuthor || !cleanBook) {
+        const directResult = await httpClient.post<any>('/quotes', {
+            text,
+            author: cleanAuthor || undefined,
+            book: cleanBook || undefined,
+            idempotencyKey: idempotencyKey || undefined,
+        });
+
+        return {
+            id: directResult?.id ? Number(directResult.id) : tempId,
+            text,
+            book: directResult?.book ?? null,
+            author: directResult?.author ?? null,
+            theme: directResult?.theme ?? undefined,
+            likesCount: directResult?.likesCount ?? 0,
+            likes: directResult?.likes ?? [],
+            isLiked: directResult?.isLiked ?? false,
+            user,
+            date: directResult?.date ?? createdAt,
+            isSaved: false,
+            comments: 0,
+            blockData: directResult?.blockData ?? {},
+            wasSynced: true,
+            syncedAt: new Date().toISOString(),
+        };
+    }
     
-    // Use sync-quotes endpoint for matching
+    // Use sync-quotes endpoint for matching when both author and book are provided
     const result = await httpClient.post<{
         syncedCount: number;
         corrections?: any[];
@@ -173,7 +217,8 @@ export class SupabaseQuoteRepository implements IQuoteRepository {
             book: cleanBook,
             theme: undefined,
             createdAt,
-            userId: user.id
+            userId: user.id,
+            idempotencyKey: idempotencyKey || undefined,
         }]
     });
 
@@ -352,6 +397,16 @@ export class SupabaseQuoteRepository implements IQuoteRepository {
       { true: 'LIKE' as const, false: 'UNLIKE' as const },
       'isLiked'
     );
+  }
+
+  async getQuoteLikers(id: number): Promise<any[]> {
+    try {
+      const res = await httpClient.get<any[]>(`/quotes/${id}/likes`);
+      return res || [];
+    } catch (error) {
+      console.error('Error fetching quote likers:', error);
+      return [];
+    }
   }
 
   async toggleSave(id: number): Promise<{ isSaved: boolean; savedAt?: string | null }> {

@@ -1,16 +1,17 @@
 import { useTheme } from '@/src/app/providers/ThemeContext';
 import { useSmartNavigation } from '@/src/shared/lib/hooks/useSmartNavigation';
-import { ThemeColors } from '@/src/shared/theme';
-import { TypingText } from '@/src/shared/ui/TypingText';
-import { Image } from 'expo-image';
+import { ThemeColors, tokens as defaultTokens } from '@/src/shared/theme';
+import { AppText, TypingText } from '@/src/shared/ui';
+import { Avatar } from '@/src/shared/ui/Avatar';
 import { ChevronDown } from 'lucide-react-native';
 import React, { useMemo } from 'react';
 import {
   Pressable,
   StyleSheet,
-  Text,
   View,
 } from 'react-native';
+
+import { useSinglePress } from '@/src/shared/lib/pressUtils';
 
 interface AuthorCardData {
   name: string;
@@ -24,9 +25,13 @@ interface AuthorCardItemProps {
 }
 
 const AuthorCardItem = React.memo(({ author }: AuthorCardItemProps) => {
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const { colors, tokens = defaultTokens } = useTheme();
+  const styles = useMemo(() => createStyles(colors, tokens), [colors, tokens]);
   const { navigateToAuthor } = useSmartNavigation();
+
+  const handlePress = useSinglePress(() => {
+    navigateToAuthor(author.name, author.inventaireUri);
+  }, 500, [navigateToAuthor, author.name, author.inventaireUri]);
 
   return (
     <Pressable
@@ -34,19 +39,13 @@ const AuthorCardItem = React.memo(({ author }: AuthorCardItemProps) => {
         styles.bookCard,
         { opacity: pressed ? 0.85 : 1 }
       ]}
-      onPress={() => navigateToAuthor(author.name, author.inventaireUri)}
+      onPress={handlePress}
     >
       <View style={[styles.bookCardContent, { alignItems: 'center' }]}>
-        {author.image ? (
-          <Image source={{ uri: author.image }} style={styles.authorAvatar} />
-        ) : (
-          <View style={styles.authorAvatarPlaceholder}>
-            <Text style={styles.authorAvatarText}>{author.name.charAt(0)}</Text>
-          </View>
-        )}
+        <Avatar uri={author.image} name={author.name} size={60} style={styles.authorAvatar} />
         <View style={{ flex: 1 }}>
-          <TypingText style={styles.bookCardTitle} text={author.name} />
-          <Text style={styles.bookCardCount}>{author.quoteCount} citation{author.quoteCount > 1 ? 's' : ''}</Text>
+          <TypingText style={styles.bookCardTitle} text={author?.name || 'Auteur inconnu'} />
+          <AppText style={styles.bookCardCount}>{author.quoteCount} citation{author.quoteCount > 1 ? 's' : ''}</AppText>
         </View>
         <ChevronDown size={20} color={colors.textSecondary} style={{ transform: [{ rotate: '-90deg' }] }} />
       </View>
@@ -56,50 +55,33 @@ const AuthorCardItem = React.memo(({ author }: AuthorCardItemProps) => {
 
 AuthorCardItem.displayName = 'AuthorCardItem';
 
-const createStyles = (colors: ThemeColors) => StyleSheet.create({
+const createStyles = (colors: ThemeColors, tokens: any) => StyleSheet.create({
   bookCard: {
     backgroundColor: colors.surface,
-    borderRadius: 12,
-    marginBottom: 12,
+    borderRadius: tokens.radii.md,
+    marginBottom: tokens.spacing.sm + 4,
     borderWidth: 1,
-    borderColor: colors.surfaceHighlight,
+    borderColor: colors.border,
     overflow: 'hidden',
   },
   bookCardContent: {
     flexDirection: 'row',
-    padding: 12,
+    padding: tokens.spacing.sm + 4,
   },
   bookCardTitle: {
-    fontSize: 16,
+    fontSize: tokens.typography.fontSize.xl,
     color: colors.text,
-    fontWeight: '600',
-    marginBottom: 4,
+    fontFamily: tokens.typography.fontFamily.display,
+    fontWeight: tokens.typography.fontWeight.semibold,
+    marginBottom: tokens.spacing.xs,
   },
   bookCardCount: {
-    fontSize: 12,
+    fontSize: tokens.typography.fontSize.xs,
     color: colors.textTertiary,
     fontStyle: 'italic',
   },
   authorAvatar: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    marginRight: 16,
-    backgroundColor: colors.surfaceHighlight,
-  },
-  authorAvatarPlaceholder: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    marginRight: 16,
-    backgroundColor: colors.primaryLight,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  authorAvatarText: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: colors.primary,
+    marginRight: tokens.spacing.md,
   },
 });
 

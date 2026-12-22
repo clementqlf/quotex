@@ -1,19 +1,17 @@
 import { useTheme } from '@/src/app/providers/ThemeContext';
 import { getStatusColor, getStatusLabel } from '@/src/shared/lib/dataHelpers';
 import { useSmartNavigation } from '@/src/shared/lib/hooks/useSmartNavigation';
-import { ThemeColors } from '@/src/shared/theme';
-import { TypingText } from '@/src/shared/ui/TypingText';
-import { Image } from 'expo-image';
+import { ThemeColors, tokens as defaultTokens } from '@/src/shared/theme';
+import { AppText, BookCover, TypingText, Badge, IconButton } from '@/src/shared/ui';
 import { CheckCircle2, MoreVertical, PlusCircle } from 'lucide-react-native';
-import React, { useMemo } from 'react';
+import React, { useMemo, useRef, useCallback } from 'react';
 import {
   Pressable,
   StyleSheet,
-  Text,
-  TouchableOpacity,
   View,
 } from 'react-native';
 import { useHaptics } from '@/src/shared/platform';
+import { useSinglePress } from '@/src/shared/lib/pressUtils';
 
 interface BookCardData {
   title: string;
@@ -26,6 +24,10 @@ interface BookCardData {
   readingStatus?: string | null;
   inventaireUri?: string;
   isSaved?: boolean;
+  isExternal?: boolean;
+  googleId?: string;
+  isbn?: string | null;
+  pages?: number;
 }
 
 interface BookCardItemProps {
@@ -39,18 +41,38 @@ interface BookCardItemProps {
 }
 
 const BookCardItem = React.memo(({ book, onOpenMenu, onPress, showDescription = true, showAddButton, onAddPress, onAddLongPress }: BookCardItemProps) => {
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const { colors, tokens = defaultTokens } = useTheme();
+  const styles = useMemo(() => createStyles(colors, tokens), [colors, tokens]);
   const { navigateToBook } = useSmartNavigation();
   const haptics = useHaptics();
 
-  const statusStyle = useMemo(() => {
-    if (!book.readingStatus) return null;
-    return {
-      backgroundColor: getStatusColor(book.readingStatus) + '15',
-      borderColor: getStatusColor(book.readingStatus) + '40',
-    };
-  }, [book.readingStatus]);
+  const isPressingRef = useRef(false);
+
+  const handlePress = useCallback(() => {
+    if (isPressingRef.current) return;
+    isPressingRef.current = true;
+    setTimeout(() => {
+      isPressingRef.current = false;
+    }, 1000);
+
+    if (onPress) {
+      onPress();
+    } else {
+      navigateToBook(book.id ?? book.title, book.inventaireUri);
+    }
+  }, [onPress, navigateToBook, book.id, book.title, book.inventaireUri]);
+
+  const handleMenuPress = useSinglePress(() => {
+    if (onOpenMenu) {
+      onOpenMenu(book);
+    }
+  }, 500, [onOpenMenu, book]);
+
+  const handleAddPress = useSinglePress(() => {
+    if (onAddPress) {
+      onAddPress();
+    }
+  }, 500, [onAddPress]);
 
   return (
     <Pressable
@@ -58,7 +80,7 @@ const BookCardItem = React.memo(({ book, onOpenMenu, onPress, showDescription = 
         styles.bookCard,
         { opacity: pressed ? 0.85 : 1 }
       ]}
-      onPress={onPress || (() => navigateToBook(book.id ?? book.title, book.inventaireUri))}
+      onPress={handlePress}
       onLongPress={async () => {
         if (onOpenMenu) {
           try {
@@ -71,62 +93,70 @@ const BookCardItem = React.memo(({ book, onOpenMenu, onPress, showDescription = 
       }}
     >
       <View style={styles.bookCardContent}>
-        {book.cover ? (
-          <Image source={{ uri: book.cover }} style={styles.bookCardCover} />
-        ) : (
-          <View style={styles.bookCardCoverPlaceholder} />
-        )}
+        <BookCover
+          uri={book.cover}
+          title={book.title}
+          width={60}
+          height={90}
+          fallbackIcon="book"
+          showTitleFallback={true}
+          style={styles.bookCardCover}
+        />
         <View style={[styles.bookCardInfo, (onOpenMenu || showAddButton) ? { paddingRight: 28 } : null]}>
           <View style={styles.bookCardHeader}>
-            <TypingText style={styles.bookCardTitle} text={book.title} />
-            {typeof book.year === 'number' && <Text style={styles.bookCardYear}>{book.year}</Text>}
+            <TypingText style={styles.bookCardTitle} text={book.title} resetKey={book.id} />
+            {typeof book.year === 'number' && <AppText style={styles.bookCardYear}>{book.year}</AppText>}
           </View>
           <View style={styles.authorRow}>
             <TypingText 
               style={styles.bookCardAuthor} 
               numberOfLines={1}
               text={book.authors.length > 0 ? book.authors.join(', ') : 'Auteur inconnu'}
+              resetKey={book.id}
             />
-            {book.readingStatus && statusStyle && (
-              <View style={[styles.statusBadge, statusStyle]}>
-                <Text style={[styles.statusText, { color: getStatusColor(book.readingStatus) }]}>
-                  {getStatusLabel(book.readingStatus)}
-                </Text>
-              </View>
+            {book.readingStatus && (
+              <Badge
+                label={getStatusLabel(book.readingStatus)}
+                size="sm"
+                variant="outline"
+                style={{
+                  backgroundColor: getStatusColor(book.readingStatus) + '15',
+                  borderColor: getStatusColor(book.readingStatus) + '40',
+                }}
+                textStyle={{ color: getStatusColor(book.readingStatus) }}
+              />
             )}
           </View>
-          {showDescription && book.description && <Text numberOfLines={3} style={styles.bookCardDescription}>{book.description}</Text>}
-          <Text style={styles.bookCardCount}>{book.quoteCount} citation{book.quoteCount > 1 ? 's' : ''}</Text>
+          {showDescription && book.description && <AppText numberOfLines={3} style={styles.bookCardDescription}>{book.description}</AppText>}
+          <AppText style={styles.bookCardCount}>{book.quoteCount} citation{book.quoteCount > 1 ? 's' : ''}</AppText>
         </View>
       </View>
 
       {onOpenMenu && (
-        <TouchableOpacity
+        <IconButton
+          icon={<MoreVertical size={20} color={colors.textTertiary} />}
+          variant="ghost"
+          size="sm"
+          onPress={handleMenuPress}
           style={styles.menuButton}
-          onPress={(e) => {
-            e.stopPropagation();
-            onOpenMenu(book);
-          }}
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-          accessible={true}
           accessibilityLabel="Plus d'options pour ce livre"
-          accessibilityRole="button"
           testID="book-more-options"
-        >
-          <MoreVertical size={20} color={colors.textTertiary} />
-        </TouchableOpacity>
+        />
       )}
 
       {showAddButton && (
-        <TouchableOpacity
-          style={styles.addButton}
-          onPress={(e) => {
-            e.stopPropagation();
-            if (onAddPress) {
-              onAddPress();
-            }
-          }}
-          onLongPress={async (e) => {
+        <IconButton
+          icon={
+            book.isSaved ? (
+              <CheckCircle2 size={22} color={colors.success || '#4CAF50'} />
+            ) : (
+              <PlusCircle size={22} color={colors.primary} />
+            )
+          }
+          variant="ghost"
+          size="sm"
+          onPress={handleAddPress}
+          onLongPress={async (e: any) => {
             e.stopPropagation();
             try {
               await haptics.impactAsync('medium');
@@ -138,18 +168,10 @@ const BookCardItem = React.memo(({ book, onOpenMenu, onPress, showDescription = 
             }
           }}
           delayLongPress={400}
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-          accessible={true}
+          style={styles.addButton}
           accessibilityLabel={book.isSaved ? "Retirer ce livre de ma bibliothèque" : "Ajouter ce livre à ma bibliothèque"}
-          accessibilityRole="button"
           testID="book-add-library"
-        >
-          {book.isSaved ? (
-            <CheckCircle2 size={22} color={colors.success || '#4CAF50'} />
-          ) : (
-            <PlusCircle size={22} color={colors.primary} />
-          )}
-        </TouchableOpacity>
+        />
       )}
     </Pressable>
   );
@@ -157,20 +179,20 @@ const BookCardItem = React.memo(({ book, onOpenMenu, onPress, showDescription = 
 
 BookCardItem.displayName = 'BookCardItem';
 
-const createStyles = (colors: ThemeColors) => StyleSheet.create({
+const createStyles = (colors: ThemeColors, tokens: any) => StyleSheet.create({
   bookCard: {
     backgroundColor: colors.surface,
-    borderRadius: 12,
-    marginBottom: 12,
+    borderRadius: tokens.radii.md,
+    marginBottom: tokens.spacing.sm + 4,
     borderWidth: 1,
-    borderColor: colors.surfaceHighlight,
+    borderColor: colors.border,
     overflow: 'hidden',
     position: 'relative', // ensure absolute positioning of menu button works relative to bookCard
   },
   menuButton: {
     position: 'absolute',
-    top: 12,
-    right: 12,
+    top: tokens.spacing.sm + 4,
+    right: tokens.spacing.sm + 4,
     zIndex: 10,
     width: 32,
     height: 32,
@@ -179,29 +201,29 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   addButton: {
     position: 'absolute',
-    top: 0,
-    bottom: 0,
-    right: 12,
+    top: '50%',
+    right: tokens.spacing.sm + 4,
+    transform: [{ translateY: -16 }],
     justifyContent: 'center',
     alignItems: 'center',
     zIndex: 10,
   },
   bookCardContent: {
     flexDirection: 'row',
-    padding: 12,
+    padding: tokens.spacing.sm + 4,
   },
   bookCardCover: {
     width: 60,
     height: 90,
-    borderRadius: 4,
-    marginRight: 12,
+    borderRadius: tokens.radii.xs,
+    marginRight: tokens.spacing.sm + 4,
     backgroundColor: colors.surfaceHighlight,
   },
   bookCardCoverPlaceholder: {
     width: 60,
     height: 90,
-    borderRadius: 4,
-    marginRight: 12,
+    borderRadius: tokens.radii.xs,
+    marginRight: tokens.spacing.sm + 4,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surfaceHighlight,
@@ -214,59 +236,62 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
-    marginBottom: 4,
-    gap: 8,
+    marginBottom: tokens.spacing.xs,
+    gap: tokens.spacing.sm,
   },
   bookCardTitle: {
     flex: 1,
-    fontSize: 16,
+    fontSize: tokens.typography.fontSize.xl,
+    lineHeight: tokens.typography.lineHeight.lg,
     color: colors.text,
-    fontWeight: '600',
+    fontFamily: tokens.typography.fontFamily.display,
+    fontWeight: tokens.typography.fontWeight.semibold,
   },
   bookCardYear: {
-    fontSize: 12,
+    fontSize: tokens.typography.fontSize.xs,
     color: colors.textTertiary,
     backgroundColor: colors.surfaceHighlight,
-    paddingHorizontal: 6,
+    paddingHorizontal: tokens.spacing.xs + 2,
     paddingVertical: 2,
-    borderRadius: 4,
+    borderRadius: tokens.radii.xs,
     overflow: 'hidden',
   },
   authorRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 6,
-    gap: 8,
+    marginBottom: tokens.spacing.xs + 2,
+    gap: tokens.spacing.sm,
     height: 22,
   },
   bookCardAuthor: {
-    fontSize: 14,
+    fontSize: tokens.typography.fontSize.sm,
     color: colors.primary,
+    fontFamily: tokens.typography.fontFamily.body,
     flex: 1,
   },
   bookCardDescription: {
-    fontSize: 13,
+    fontSize: tokens.typography.fontSize.xs + 1,
     color: colors.textSecondary,
-    lineHeight: 18,
-    marginBottom: 8,
+    lineHeight: tokens.typography.lineHeight.xs + 2,
+    marginBottom: tokens.spacing.sm,
   },
   bookCardCount: {
-    fontSize: 12,
+    fontSize: tokens.typography.fontSize.xs,
     color: colors.textTertiary,
     fontStyle: 'italic',
-    marginTop: 8,
+    marginTop: tokens.spacing.sm,
   },
   statusBadge: {
-    paddingHorizontal: 8,
+    paddingHorizontal: tokens.spacing.sm,
     paddingVertical: 2,
-    borderRadius: 6,
+    borderRadius: tokens.radii.xs + 2,
     borderWidth: 1,
     alignSelf: 'center',
   },
   statusText: {
     fontSize: 10,
-    fontWeight: '600',
+    fontWeight: tokens.typography.fontWeight.semibold,
   },
 });
 
