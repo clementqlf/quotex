@@ -14,6 +14,7 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.quotex.mobile",
       "buildNumber": "1",
+      "appleTeamId": "L78W8ABCPQ",
       "usesAppleSignIn": true,
       "icon": "./assets/icon.icon",
       "infoPlist": {
@@ -79,7 +80,8 @@
         {
           "ios": {
             "deploymentTarget": "16.4",
-            "useFrameworks": "static"
+            "useFrameworks": "static",
+            "enableSceneSupport": true
           }
         }
       ],
@@ -95,6 +97,7 @@
       "expo-font",
       "expo-image",
       "./plugins/withSecureWebView",
+      "./plugins/withIosSigning",
       "./plugins/withAndroidBuildStability",
       "expo-secure-store",
       [
