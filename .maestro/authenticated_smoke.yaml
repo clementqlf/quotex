@@ -2,7 +2,9 @@ appId: com.quotex.mobile.dev
 ---
 - launchApp
 - openLink:
-    link: "quotex-dev://login-password"
+    # Triple slash is required: with two slashes "login-password" is the URL host,
+    # so Expo Router resolves the empty path to "/" instead of the login screen.
+    link: "quotex-dev:///login-password"
 - extendedWaitUntil:
     visible:
       id: "login-email-input"
