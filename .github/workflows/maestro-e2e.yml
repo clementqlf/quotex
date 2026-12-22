@@ -59,6 +59,8 @@ jobs:
           EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_DEV_KEY }}
           EXPO_PUBLIC_API_BASE_URL: ${{ secrets.SUPABASE_DEV_URL }}/functions/v1
           ORG_GRADLE_PROJECT_reactNativeArchitectures: x86_64
+          # E2E builds are throwaway and CI has no Sentry auth token.
+          SENTRY_DISABLE_AUTO_UPLOAD: 'true'
 
       - name: Clean build intermediates to free up disk space
         run: |
