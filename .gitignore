@@ -43,3 +43,6 @@ android/app/.cxx/
 sentry.properties
 !ios/sentry.properties
 !/sentry.properties
+
+# Bundler gems installed in CI
+vendor/bundle/
