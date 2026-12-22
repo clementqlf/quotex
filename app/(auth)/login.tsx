@@ -243,6 +243,7 @@ export default function LoginScreen() {
                 <Input
                   leftIcon={<Mail size={20} color={colors.textTertiary} />}
                   placeholder="Email"
+                  testID="login-email-input-1"
                   value={email}
                   onChangeText={setEmail}
                   autoCapitalize="none"
@@ -256,6 +257,7 @@ export default function LoginScreen() {
 
                 <Button
                   title="Continuer"
+                  testID="login-continue-button"
                   rightIcon={<ArrowRight size={20} color={colors.buttonText} />}
                   isLoading={isLoading}
                   disabled={isLoading}
@@ -303,6 +305,7 @@ export default function LoginScreen() {
                 <Input
                   leftIcon={<Lock size={20} color={colors.textTertiary} />}
                   placeholder="Mot de passe"
+                  testID="login-password-input-1"
                   value={password}
                   onChangeText={setPassword}
                   secureTextEntry
@@ -320,6 +323,7 @@ export default function LoginScreen() {
 
                 <Button
                   title="Se connecter"
+                  testID="login-submit-button-1"
                   rightIcon={<ArrowRight size={20} color={colors.buttonText} />}
                   isLoading={isLoading}
                   disabled={isLoading}
