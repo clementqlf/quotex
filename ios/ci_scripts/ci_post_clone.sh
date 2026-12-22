@@ -24,6 +24,18 @@ fi
 
 npm ci
 
+# Xcode Cloud ships an EOL Ruby (2.6). Use a supported Homebrew Ruby so
+# Bundler and CocoaPods dependencies resolve against a current Ruby.
+brew install ruby
+export PATH="$(brew --prefix ruby)/bin:$PATH"
+
+# Frozen, isolated install of the exact gem versions locked in Gemfile.lock.
+export BUNDLE_GEMFILE="$CI_PRIMARY_REPOSITORY_PATH/Gemfile"
+export BUNDLE_DEPLOYMENT=true
+export BUNDLE_PATH="$CI_PRIMARY_REPOSITORY_PATH/vendor/bundle"
+export BUNDLE_RETRY=3
+bundle install
+
 cd "$CI_PRIMARY_REPOSITORY_PATH/ios"
 
 POD_VERSION="$(awk '/^COCOAPODS:/ {print $2}' Podfile.lock)"
@@ -32,14 +44,13 @@ if ! printf '%s\n' "$POD_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
   exit 1
 fi
 
-if ! command -v pod >/dev/null 2>&1 || [ "$(pod --version)" != "$POD_VERSION" ]; then
-  if ! gem list --local --exact cocoapods --version "$POD_VERSION" | grep -q .; then
-    gem install --user-install cocoapods -v "$POD_VERSION" --no-document
-  fi
+BUNDLED_POD_VERSION="$(bundle exec pod --version)"
+if [ "$BUNDLED_POD_VERSION" != "$POD_VERSION" ]; then
+  echo "CocoaPods mismatch: Gemfile.lock has $BUNDLED_POD_VERSION, ios/Podfile.lock requires $POD_VERSION." >&2
+  exit 1
 fi
-export PATH="$(ruby -rrubygems -e 'print Gem.user_dir')/bin:$PATH"
 
-pod "_$POD_VERSION_" install --deployment
+bundle exec pod install --deployment
 
 ruby - Quotex.xcodeproj/project.pbxproj "$CI_BUILD_NUMBER" <<'RUBY'
 project_path, build_number = ARGV
