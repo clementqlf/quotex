@@ -72,7 +72,7 @@ export default function LoginPasswordScreen() {
           <Input
             leftIcon={<Mail size={20} color={colors.textTertiary} />}
             placeholder="Email"
-            testID="login-email-input"
+            testID="login-email-input-2"
             value={userEmail}
             onChangeText={setUserEmail}
             autoCapitalize="none"
