@@ -24,6 +24,18 @@ fi
 
 npm ci
 
+# Fail fast if npm dependencies drifted from ios/Podfile.lock; pod install
+# --deployment would otherwise reject the mismatch much later in the build.
+RN_VERSION="$(node -p "require('$CI_PRIMARY_REPOSITORY_PATH/node_modules/react-native/package.json').version")"
+for RN_POD in React-Core React-Core-prebuilt; do
+  LOCKED_RN_VERSION="$(awk -v pod="$RN_POD" '/^  - / && $2 == pod && $3 ~ /^\(/ { gsub(/[():]/, "", $3); print $3; exit }' "$CI_PRIMARY_REPOSITORY_PATH/ios/Podfile.lock")"
+  if [ "$LOCKED_RN_VERSION" != "$RN_VERSION" ]; then
+    echo "React Native mismatch: node_modules has $RN_VERSION, ios/Podfile.lock has ${LOCKED_RN_VERSION:-<missing>} for $RN_POD." >&2
+    echo "Run 'bundle exec pod install' locally and commit ios/Podfile.lock." >&2
+    exit 1
+  fi
+done
+
 # Xcode Cloud ships an EOL Ruby (2.6). Use a supported Homebrew Ruby so
 # Bundler and CocoaPods dependencies resolve against a current Ruby.
 brew install ruby
