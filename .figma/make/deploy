@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+pnpm --dir .figma-preview run build
+figma make deploy --build-dir .figma-preview/dist

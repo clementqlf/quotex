@@ -1,0 +1,10 @@
+{
+  "description": "Capture, organize, and share memorable book quotes with smart scanning, enriched book details, offline access, and a community for readers.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
