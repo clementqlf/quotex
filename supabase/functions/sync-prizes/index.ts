@@ -9,8 +9,8 @@ import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
 import { handleCors, json, error } from '../_shared/cors.ts';
 import { sql } from '../_shared/db.ts';
 import { claimPrizeSync, releasePrizeSync } from '../_shared/prizeSyncLease.ts';
-import { getInventaireEntities, resolveImageUrl, getBatchInventaireSearchMetadata, getBestNativeCovers, fetchWikipediaSynopsis } from '../_shared/inventaire.api.ts';
-import { getPrizeLaureates, wikidataFetch } from '../_shared/wikidata.ts';
+import { getInventaireEntities, resolveImageUrl, getBatchInventaireSearchMetadata, getBestNativeCovers, fetchWikipediaSynopsis, findWorkUriByTitleAndAuthor } from '../_shared/inventaire.api.ts';
+import { getPrizeLaureates, wikidataFetch, WikidataUnavailableError, type WikidataLaureate } from '../_shared/wikidata.ts';
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -36,6 +36,38 @@ const getClaimValue = (entity: any, prop: string): string | null => {
   const values = entity?.claims?.[prop];
   return values?.[0] || null;
 };
+
+async function upsertBookFromUri(
+  workUri: string,
+  authorId: number,
+  fallbackTitle: string | null,
+  entity?: any,
+  nativeCover?: string | null,
+  searchImage?: string | null
+): Promise<number | null> {
+  const workEntity = entity ?? (await getInventaireEntities([workUri]))[workUri];
+  const bookTitle = getLabel(workEntity) || fallbackTitle || null;
+  if (!bookTitle) return null;
+
+  // Cover priority: best native edition cover > search metadata image > work entity image.
+  let bookCover = nativeCover || null;
+  if (!bookCover && searchImage) bookCover = searchImage;
+  if (!bookCover) bookCover = resolveEntityImage(workEntity);
+
+  const yearRaw = getClaimValue(workEntity, 'wdt:P577');
+  const bookYear = yearRaw ? parseInt(yearRaw.substring(0, 4)) : null;
+
+  const [book] = await sql`
+    INSERT INTO "Book" (title, cover, year, "authorId", "inventaireUri")
+    VALUES (${bookTitle}, ${bookCover}, ${bookYear}, ${authorId}, ${workUri})
+    ON CONFLICT ("inventaireUri") DO UPDATE SET
+      title       = COALESCE(EXCLUDED.title, "Book".title),
+      cover       = COALESCE("Book".cover, EXCLUDED.cover),
+      year        = COALESCE(EXCLUDED.year, "Book".year)
+    RETURNING id
+  `;
+  return book.id;
+}
 
 async function getPrizeWikidataDetails(qid: string): Promise<{ inceptionYear: number | null, founder: string | null } | null> {
   try {
@@ -76,6 +108,48 @@ async function getPrizeWikidataDetails(qid: string): Promise<{ inceptionYear: nu
   } catch (e) {
     console.error(`[sync-prizes] Error fetching SPARQL details for ${qid}:`, e);
     return null;
+  }
+}
+
+/**
+ * Post-sync observability: curated laureate entries that are absent from (or
+ * incomplete in) the WDQS response point to Wikidata statements/qualifiers
+ * worth contributing back. Logged only, never blocks or alters the sync.
+ */
+async function logWikidataCurationGaps(
+  prizeId: number,
+  qid: string,
+  laureates: WikidataLaureate[]
+): Promise<void> {
+  const curatedRows = await sql`
+    SELECT l.year, l."workTitle", a."inventaireUri" AS "authorUri"
+    FROM "Laureate" l
+    JOIN "Author" a ON a.id = l."authorId"
+    WHERE l."prizeId" = ${prizeId} AND l."source" <> 'wikidata'
+    ORDER BY l.year DESC
+  `;
+  if (curatedRows.length === 0) return;
+
+  const wdYears = new Set(laureates.map(l => l.year));
+  const wdLaureateKeys = new Set(laureates.map(l => `${l.year}:${l.authorQid}`));
+  const wdWithWork = new Set(
+    laureates.filter(l => l.workQid).map(l => `${l.year}:${l.authorQid}`)
+  );
+
+  for (const row of curatedRows) {
+    const authorQid = row.authorUri?.startsWith('wd:')
+      ? row.authorUri.substring(3)
+      : null;
+    const key = `${row.year}:${authorQid}`;
+    const itemLink = authorQid ? `https://www.wikidata.org/wiki/${authorQid}#P166` : 'unknown QID';
+
+    if (!wdYears.has(row.year)) {
+      console.warn(`[sync-prizes] Wikidata gap (no award year in WDQS): ${qid} / ${row.year} / ${row.workTitle}`);
+    } else if (!wdLaureateKeys.has(key)) {
+      console.warn(`[sync-prizes] Wikidata gap (missing P166 statement): ${row.year} / ${row.workTitle} / ${itemLink}`);
+    } else if (!wdWithWork.has(key)) {
+      console.warn(`[sync-prizes] Wikidata gap (missing pq:P1686): ${row.year} / ${row.workTitle} / ${itemLink}`);
+    }
   }
 }
 
@@ -193,6 +267,19 @@ serve(async (req: Request) => {
       console.warn(`[sync-prizes] Failed to fetch external Wikidata details for ${qid}:`, e);
     }
 
+    // 3. Fetch laureates list from Wikidata SPARQL before writing anything.
+    //    A WDQS outage must not be mistaken for an empty laureates list.
+    console.log(`[sync-prizes] Fetching laureates for QID: ${qid}`);
+    let laureates: WikidataLaureate[];
+    try {
+      laureates = await getPrizeLaureates(qid);
+    } catch (e) {
+      if (e instanceof WikidataUnavailableError) {
+        return error('Wikidata Query Service unavailable', 503);
+      }
+      throw e;
+    }
+
     const [prize] = await sql`
       INSERT INTO "LiteraryPrize" (name, description, image, "inventaireUri", "wikipediaTitle", "inceptionYear", "founder")
       VALUES (${prizeName_}, ${prizeDesc}, ${prizeImage}, ${uri}, ${wikipediaTitle}, ${inceptionYear}, ${founder})
@@ -207,9 +294,6 @@ serve(async (req: Request) => {
     `;
     console.log(`[sync-prizes] Prize upserted: "${prizeName_}" (id=${prize.id})`);
 
-    // 3. Fetch laureates list from Wikidata SPARQL
-    console.log(`[sync-prizes] Fetching laureates for QID: ${qid}`);
-    const laureates = await getPrizeLaureates(qid);
     // Slice based on pagination parameters
     const recentLaureates = laureates.slice(offset, offset + limit);
     console.log(`[sync-prizes] Processing batch of ${recentLaureates.length} laureates (offset: ${offset}, limit: ${limit})`);
@@ -263,48 +347,72 @@ serve(async (req: Request) => {
         `;
         authorsCreated++;
 
-        // Upsert Book into shared catalogue
+        // Upsert Book into shared catalogue.
+        // When WDQS has no pq:P1686 work, fall back to a curated workTitle and
+        // resolve it through Inventaire (title + author matching).
         let bookId: number | null = null;
+        let curatedTitle: string | null = null;
+        let existingBookId: number | null = null;
+
+        if (!l.workQid) {
+          const [existingLaureate] = await sql`
+            SELECT "workTitle", "bookId", "source" FROM "Laureate"
+            WHERE "prizeId" = ${prize.id} AND year = ${l.year} AND "authorId" = ${author.id}
+            LIMIT 1
+          `;
+          curatedTitle = existingLaureate && existingLaureate.source !== 'wikidata'
+            ? (existingLaureate.workTitle ?? null)
+            : null;
+          existingBookId = existingLaureate?.bookId ?? null;
+        }
+
         if (l.workQid) {
           const workUri = `wd:${l.workQid}`;
-          const workEntity = workEntities[workUri];
-          const bookTitle = getLabel(workEntity) || l.workTitle || null;
-          // Use the same cover priority as enrichWorkMetadata:
-          // 1. Best native edition cover (FR edition + /img/entities/ scan preferred)
-          // 2. Search metadata image (fallback)
-          // 3. Work entity image (last resort)
-          let bookCover: string | null = bestNativeCovers[workUri] || null;
-          if (!bookCover && workSearchMetadata[workUri]?.image) {
-            bookCover = workSearchMetadata[workUri].image;
-          }
-          if (!bookCover) {
-            bookCover = resolveEntityImage(workEntity);
-          }
-          const yearRaw = getClaimValue(workEntity, 'wdt:P577');
-          const bookYear = yearRaw ? parseInt(yearRaw.substring(0, 4)) : null;
-
-          if (bookTitle) {
-            const [book] = await sql`
-              INSERT INTO "Book" (title, cover, year, "authorId", "inventaireUri")
-              VALUES (${bookTitle}, ${bookCover}, ${bookYear}, ${author.id}, ${workUri})
-              ON CONFLICT ("inventaireUri") DO UPDATE SET
-                title       = COALESCE(EXCLUDED.title, "Book".title),
-                cover       = COALESCE("Book".cover, EXCLUDED.cover),
-                year        = COALESCE(EXCLUDED.year, "Book".year)
-              RETURNING id
-            `;
-            bookId = book.id;
-            booksCreated++;
+          bookId = await upsertBookFromUri(
+            workUri,
+            author.id,
+            l.workTitle || null,
+            workEntities[workUri],
+            bestNativeCovers[workUri],
+            workSearchMetadata[workUri]?.image
+          );
+          if (bookId) booksCreated++;
+        } else if (curatedTitle && !existingBookId && authorName) {
+          const resolvedUri = await findWorkUriByTitleAndAuthor(curatedTitle, authorName);
+          if (resolvedUri?.startsWith('wd:')) {
+            const [resolvedEntities, resolvedCovers, resolvedMeta] = await Promise.all([
+              getInventaireEntities([resolvedUri]),
+              getBestNativeCovers([resolvedUri]),
+              getBatchInventaireSearchMetadata([resolvedUri]),
+            ]);
+            bookId = await upsertBookFromUri(
+              resolvedUri,
+              author.id,
+              curatedTitle,
+              resolvedEntities[resolvedUri],
+              resolvedCovers[resolvedUri],
+              resolvedMeta[resolvedUri]?.image
+            );
+            if (bookId) booksCreated++;
           }
         }
 
-        // Upsert Laureate
+        // Upsert Laureate; curated/wikipedia entries are protected from WDQS writes.
         await sql`
           INSERT INTO "Laureate" ("prizeId", year, "authorId", "bookId")
           VALUES (${prize.id}, ${l.year}, ${author.id}, ${bookId})
           ON CONFLICT ("prizeId", year, "authorId") DO UPDATE SET
             "bookId" = EXCLUDED."bookId"
+          WHERE "Laureate"."source" = 'wikidata'
         `;
+        // Fill a missing Book link on curated entries without touching workTitle/source.
+        if (bookId && !existingBookId) {
+          await sql`
+            UPDATE "Laureate" SET "bookId" = ${bookId}
+            WHERE "prizeId" = ${prize.id} AND year = ${l.year} AND "authorId" = ${author.id}
+              AND "bookId" IS NULL
+          `;
+        }
 
         synced++;
         if (synced % 10 === 0) {
@@ -316,6 +424,14 @@ serve(async (req: Request) => {
     }
 
     console.log(`[sync-prizes] ✅ SUCCESS: ${synced} laureates, ${authorsCreated} authors, ${booksCreated} books updated in catalogue.`);
+
+    // Non-blocking check: curated years absent from WDQS highlight Wikidata
+    // statements / pq:P1686 qualifiers worth adding back upstream.
+    try {
+      await logWikidataCurationGaps(prize.id, qid, laureates);
+    } catch (gapError) {
+      console.warn('[sync-prizes] Failed to log Wikidata curation gaps:', gapError);
+    }
 
     syncSucceeded = true;
     return json({

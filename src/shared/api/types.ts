@@ -25,6 +25,8 @@ export interface LiteraryPrizeLaureate {
   prizeId: number;
   authorId?: number | null;
   bookId?: number | null;
+  workTitle?: string | null;
+  source?: 'wikidata' | 'curated' | 'wikipedia' | null;
   author?: Author | null;
   book?: Book | null;
 }

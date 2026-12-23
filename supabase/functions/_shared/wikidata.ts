@@ -28,7 +28,14 @@ export interface WikidataLaureate {
     workTitle: string | undefined;
 }
 
-export async function wikidataFetch(url: string, options: RequestInit = {}, timeoutMs = 15000): Promise<Response> {
+export class WikidataUnavailableError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = 'WikidataUnavailableError';
+    }
+}
+
+async function fetchWikidataOnce(url: string, options: RequestInit = {}, timeoutMs = 15000): Promise<Response> {
     const headers = {
         'User-Agent': 'QuotexApp/1.0 (contact: support@quotex.app)',
         'Accept': 'application/json',
@@ -59,6 +66,20 @@ export async function wikidataFetch(url: string, options: RequestInit = {}, time
         return res;
     } finally {
         clearTimeout(timeoutId);
+    }
+}
+
+export async function wikidataFetch(url: string, options: RequestInit = {}, timeoutMs = 15000): Promise<Response> {
+    try {
+        return await fetchWikidataOnce(url, options, timeoutMs);
+    } catch (error) {
+        // query-next.wikidata.org is an experimental endpoint: retry SPARQL on the stable one.
+        if (url.includes('query-next.wikidata.org/sparql')) {
+            const fallbackUrl = url.replace('query-next.wikidata.org/sparql', 'query.wikidata.org/sparql');
+            console.warn(`[Wikidata] Retrying SPARQL on stable endpoint: ${fallbackUrl}`);
+            return await fetchWikidataOnce(fallbackUrl, options, timeoutMs);
+        }
+        throw error;
     }
 }
 
@@ -203,7 +224,9 @@ export const getPrizeLaureates = async (prizeQid: string): Promise<WikidataLaure
         }));
     } catch (e) {
         console.error(`[Wikidata] Error fetching laureates for ${prizeQid}:`, e);
-        return [];
+        throw new WikidataUnavailableError(
+            `Failed to fetch laureates for ${prizeQid}: ${e instanceof Error ? e.message : String(e)}`
+        );
     }
 };
 

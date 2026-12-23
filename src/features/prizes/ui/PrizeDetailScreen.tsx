@@ -276,7 +276,9 @@ export default function PrizeDetailScreen({ prizeId, prizeData }: PrizeDetailScr
                                         </AppText>
                                     </TouchableOpacity>
                                 ) : (
-                                    <AppText style={styles.laureateBookTitle}>Œuvre non renseignée</AppText>
+                                    <AppText style={styles.laureateBookTitle}>
+                                        {item.workTitle || 'Œuvre non renseignée'}
+                                    </AppText>
                                 )}
                             </View>
                             <Badge variant="secondary" label={item.year.toString()} />
