@@ -1,6 +1,7 @@
 import { useAuth } from '@/src/app/providers/AuthContext';
 import { useTheme } from '@/src/app/providers/ThemeContext';
 import { authService } from '@/src/entities/user/api/AuthService';
+import { getSharedRoute, isValidShareToken } from '@/src/shared/lib/shareDeepLink';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ArrowLeft, ArrowRight, CheckCircle2, Lock, User as UserIcon, XCircle } from 'lucide-react-native';
 import React, { useState, useEffect } from 'react';
@@ -24,7 +25,10 @@ import { AppText, Button, Input } from '@/src/shared/ui';
 
 export default function RegisterDetailsScreen() {
   const router = useRouter();
-  const { email } = useLocalSearchParams<{ email: string }>();
+  const params = useLocalSearchParams();
+  const email = Array.isArray(params.email) ? params.email[0] : params.email;
+  const sharedTokenParam = Array.isArray(params.sharedToken) ? params.sharedToken[0] : params.sharedToken;
+  const sharedToken = isValidShareToken(sharedTokenParam) ? sharedTokenParam : null;
   const { colors } = useTheme();
   const { register } = useAuth();
   const insets = useSafeAreaInsets();
@@ -130,7 +134,7 @@ export default function RegisterDetailsScreen() {
       const response = await register(username, email!, password, name);
       
       if (response && response.token) {
-        router.replace('/');
+        router.replace(sharedToken ? getSharedRoute(sharedToken) : '/');
       } else {
         Alert.alert(
           "Compte créé !",
@@ -138,7 +142,11 @@ export default function RegisterDetailsScreen() {
           [
             { 
               text: "Se connecter", 
-              onPress: () => router.replace('/login')
+              onPress: () => router.replace(
+                sharedToken
+                  ? { pathname: '/login', params: { sharedToken } }
+                  : '/login'
+              )
             }
           ]
         );

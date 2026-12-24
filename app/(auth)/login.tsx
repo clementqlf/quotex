@@ -1,4 +1,4 @@
-import { useRouter, useFocusEffect } from 'expo-router';
+import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { ArrowLeft, ArrowRight, Lock, Mail } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
 import { useAuth } from '@/src/app/providers/AuthContext';
@@ -16,6 +16,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/src/app/providers/ThemeContext';
 import { authService } from '@/src/entities/user/api/AuthService';
+import { isValidShareToken } from '@/src/shared/lib/shareDeepLink';
 import { AppText, Button, IconButton, Input, Divider, Link, QuotexLogo } from '@/src/shared/ui';
 import { GoogleSignin } from '@react-native-google-signin/google-signin';
 import Svg, { Path } from 'react-native-svg';
@@ -54,6 +55,9 @@ export default function LoginScreen() {
   const { colors, tokens } = useTheme();
   const insets = useSafeAreaInsets();
   const { login } = useAuth();
+  const params = useLocalSearchParams();
+  const sharedTokenParam = Array.isArray(params.sharedToken) ? params.sharedToken[0] : params.sharedToken;
+  const sharedToken = isValidShareToken(sharedTokenParam) ? sharedTokenParam : null;
   const styles = useMemo(() => createStyles(colors, tokens), [colors, tokens]);
 
   const [step, setStep] = useState<'email' | 'password'>('email');
@@ -121,7 +125,7 @@ export default function LoginScreen() {
         }).start(() => {
           router.push({
             pathname: '/register-details',
-            params: { email }
+            params: { email, ...(sharedToken ? { sharedToken } : {}) }
           });
         });
       }

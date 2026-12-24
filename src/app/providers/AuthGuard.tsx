@@ -1,5 +1,6 @@
-import { Redirect, useSegments } from 'expo-router';
+import { Redirect, useGlobalSearchParams, useSegments } from 'expo-router';
 import React from 'react';
+import { getSharedRoute, isValidShareToken } from '@/src/shared/lib/shareDeepLink';
 import { useAuth } from './AuthContext';
 
 // Constante centrale pour les segments d'authentification
@@ -29,6 +30,12 @@ export const isInAuthGroup = (segments: string[]): boolean => {
 export const AuthGuard: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const { isAuthenticated, isLoading } = useAuth();
     const segments = useSegments();
+    const params = useGlobalSearchParams();
+    const currentTokenParam = Array.isArray(params.token) ? params.token[0] : params.token;
+    const returnTokenParam = Array.isArray(params.sharedToken) ? params.sharedToken[0] : params.sharedToken;
+    const currentToken = isValidShareToken(currentTokenParam) ? currentTokenParam : null;
+    const returnToken = isValidShareToken(returnTokenParam) ? returnTokenParam : null;
+    const isSharedRoute = segments.some((segment) => String(segment) === 'shared');
 
     // Vérifier si nous sommes dans un groupe d'authentification
     const inAuthGroup = isInAuthGroup(segments);
@@ -40,12 +47,18 @@ export const AuthGuard: React.FC<{ children: React.ReactNode }> = ({ children })
 
     // Si l'utilisateur n'est pas authentifié et essaie d'accéder à une route protégée
     if (!isAuthenticated && !inAuthGroup) {
+        if (isSharedRoute && currentToken) {
+            return <Redirect href={{ pathname: '/login', params: { sharedToken: currentToken } }} />;
+        }
         console.log('[AuthGuard] Redirecting to /login - User not authenticated');
         return <Redirect href="/login" />;
     }
 
     // Si l'utilisateur est authentifié et essaie d'accéder à une route d'auth
     if (isAuthenticated && inAuthGroup) {
+        if (returnToken) {
+            return <Redirect href={getSharedRoute(returnToken)} />;
+        }
         console.log('[AuthGuard] Redirecting to / - User already authenticated');
         return <Redirect href="/" />;
     }

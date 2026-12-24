@@ -54,6 +54,10 @@ export default function AppLayout() {
         name="scan"
         options={{ presentation: 'fullScreenModal' }}
       />
+      <Stack.Screen
+        name="shared"
+        options={{ presentation: 'fullScreenModal' }}
+      />
     </Stack>
   );
 }

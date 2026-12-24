@@ -12,12 +12,39 @@
 		45086774BBD14DEB8C21F9E3 /* icon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 982DD63FB0084191AC44EEEB /* icon.icon */; };
 		620683DEAF000BB68508171C /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 0A5FA94B7AED06562339824B /* PrivacyInfo.xcprivacy */; };
 		784363F929274089B4580F49 /* SecureWKWebViewConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44A0B836432E48CA95296AB5 /* SecureWKWebViewConfiguration.swift */; };
+		81059BBA30C64644B7D6017E /* QuotexShareExtension.appex in Copy Files */ = {isa = PBXBuildFile; fileRef = A7B40CEE554C4A8492779CFA /* QuotexShareExtension.appex */; };
 		9A51495295C34307A196E3D6 /* SecureWebViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10A98A8098014727B5A5C424 /* SecureWebViewController.swift */; };
+		A89622E8CA9E4B1CBB8E5E7C /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE623DCC6E694240A244A359 /* ShareViewController.swift */; };
 		B915A861FBEDDD3C817E6B65 /* Pods_Quotex.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 478CCDAAED370ABF6A17768F /* Pods_Quotex.framework */; };
 		BB2F792D24A3F905000567C9 /* Expo.plist in Resources */ = {isa = PBXBuildFile; fileRef = BB2F792C24A3F905000567C9 /* Expo.plist */; };
 		C12ADFB939BA9FD5FDE81B34 /* ExpoModulesProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = F575DD44B511F32C0CF1E667 /* ExpoModulesProvider.swift */; };
+		EEEEEEEEEEEEEEEEEEEEEEEE /* QuotexShareModule.m in Sources */ = {isa = PBXBuildFile; fileRef = DDDDDDDDDDDDDDDDDDDDDDDD /* QuotexShareModule.m */; };
 		F11748422D0307B40044C1D9 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = F11748412D0307B40044C1D9 /* AppDelegate.swift */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		BBBBBBBBBBBBBBBBBBBBBBBB /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 83CBB9F71A601CBA00E9B192 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E5664BC0DCD64C8191737D02;
+			remoteInfo = QuotexShareExtension;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		FF93758425CB4B2BB4DD5E25 /* Copy Files */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				81059BBA30C64644B7D6017E /* QuotexShareExtension.appex in Copy Files */,
+			);
+			name = "Copy Files";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		0A5FA94B7AED06562339824B /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xml; name = PrivacyInfo.xcprivacy; path = Quotex/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
@@ -29,9 +56,14 @@
 		478CCDAAED370ABF6A17768F /* Pods_Quotex.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_Quotex.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		6EE0F0FA606252AC71E1BC5D /* Pods-Quotex.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Quotex.debug.xcconfig"; path = "Target Support Files/Pods-Quotex/Pods-Quotex.debug.xcconfig"; sourceTree = "<group>"; };
 		982DD63FB0084191AC44EEEB /* icon.icon */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 9; includeInIndex = 0; lastKnownFileType = unknown; name = icon.icon; path = Quotex/icon.icon; sourceTree = "<group>"; };
+		A7B40CEE554C4A8492779CFA /* QuotexShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = QuotexShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA286B85B6C04FC6940260E9 /* SplashScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; name = SplashScreen.storyboard; path = Quotex/SplashScreen.storyboard; sourceTree = "<group>"; };
 		ADC2101CCB5F240C18741E1F /* Pods-Quotex.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Quotex.release.xcconfig"; path = "Target Support Files/Pods-Quotex/Pods-Quotex.release.xcconfig"; sourceTree = "<group>"; };
 		BB2F792C24A3F905000567C9 /* Expo.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; path = Expo.plist; sourceTree = "<group>"; };
+		C67E10D7C2974AC89EE39623 /* Info.plist */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = text.plist.xml; name = Info.plist; path = QuotexShareExtension/Info.plist; sourceTree = "<group>"; };
+		CE623DCC6E694240A244A359 /* ShareViewController.swift */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = ShareViewController.swift; path = QuotexShareExtension/ShareViewController.swift; sourceTree = "<group>"; };
+		DDDDDDDDDDDDDDDDDDDDDDDD /* QuotexShareModule.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = QuotexShareModule.m; path = Quotex/QuotexShareModule.m; sourceTree = "<group>"; };
+		E5B48F1CBD5A4D09A3571BAB /* QuotexShareExtension.entitlements */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = unknown; name = QuotexShareExtension.entitlements; path = QuotexShareExtension/QuotexShareExtension.entitlements; sourceTree = "<group>"; };
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
 		F11748412D0307B40044C1D9 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = Quotex/AppDelegate.swift; sourceTree = "<group>"; };
 		F11748442D0722820044C1D9 /* Quotex-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "Quotex-Bridging-Header.h"; path = "Quotex/Quotex-Bridging-Header.h"; sourceTree = "<group>"; };
@@ -47,6 +79,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		51ADCA97084E4FA496265072 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -54,6 +93,7 @@
 			isa = PBXGroup;
 			children = (
 				F11748412D0307B40044C1D9 /* AppDelegate.swift */,
+				DDDDDDDDDDDDDDDDDDDDDDDD /* QuotexShareModule.m */,
 				F11748442D0722820044C1D9 /* Quotex-Bridging-Header.h */,
 				BB2F792B24A3F905000567C9 /* Supporting */,
 				13B07FB51A68108700A75B9A /* Images.xcassets */,
@@ -117,6 +157,9 @@
 				2D16E6871FA4F8E400B85C8A /* Frameworks */,
 				728C32453A467E76FD0390BE /* Pods */,
 				34E6BCD4A746F0F41B665AD2 /* ExpoModulesProviders */,
+				CE623DCC6E694240A244A359 /* ShareViewController.swift */,
+				C67E10D7C2974AC89EE39623 /* Info.plist */,
+				E5B48F1CBD5A4D09A3571BAB /* QuotexShareExtension.entitlements */,
 			);
 			indentWidth = 2;
 			sourceTree = "<group>";
@@ -127,6 +170,7 @@
 			isa = PBXGroup;
 			children = (
 				13B07F961A680F5B00A75B9A /* Quotex.app */,
+				A7B40CEE554C4A8492779CFA /* QuotexShareExtension.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -157,15 +201,34 @@
 				C991FCC9061B4EC6A6220CB6 /* Upload Debug Symbols to Sentry */,
 				07954F869B304B6D91F8F4B1 /* [Expo Dev Launcher] Strip Local Network Keys for Release */,
 				8FFE020701F0C324629CD70B /* [CP] Embed Pods Frameworks */,
+				FF93758425CB4B2BB4DD5E25 /* Copy Files */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				AAAAAAAAAAAAAAAAAAAAAAAA /* PBXTargetDependency */,
 			);
 			name = Quotex;
 			productName = Quotex;
 			productReference = 13B07F961A680F5B00A75B9A /* Quotex.app */;
 			productType = "com.apple.product-type.application";
+		};
+		E5664BC0DCD64C8191737D02 /* QuotexShareExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 194A2DFAFF27478184D5FF0E /* Build configuration list for PBXNativeTarget "QuotexShareExtension" */;
+			buildPhases = (
+				23747A0EB3704B86AFB17D73 /* Sources */,
+				51ADCA97084E4FA496265072 /* Frameworks */,
+				B54117B6242549AAADB54BF9 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = QuotexShareExtension;
+			productName = QuotexShareExtension;
+			productReference = A7B40CEE554C4A8492779CFA /* QuotexShareExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -194,6 +257,7 @@
 			projectRoot = "";
 			targets = (
 				13B07F861A680F5B00A75B9A /* Quotex */,
+				E5664BC0DCD64C8191737D02 /* QuotexShareExtension */,
 			);
 		};
 /* End PBXProject section */
@@ -208,6 +272,13 @@
 				3E461D99554A48A4959DE609 /* SplashScreen.storyboard in Resources */,
 				45086774BBD14DEB8C21F9E3 /* icon.icon in Resources */,
 				620683DEAF000BB68508171C /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B54117B6242549AAADB54BF9 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -430,10 +501,27 @@
 				784363F929274089B4580F49 /* SecureWKWebViewConfiguration.swift in Sources */,
 				9A51495295C34307A196E3D6 /* SecureWebViewController.swift in Sources */,
 				C12ADFB939BA9FD5FDE81B34 /* ExpoModulesProvider.swift in Sources */,
+				EEEEEEEEEEEEEEEEEEEEEEEE /* QuotexShareModule.m in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		23747A0EB3704B86AFB17D73 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A89622E8CA9E4B1CBB8E5E7C /* ShareViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		AAAAAAAAAAAAAAAAAAAAAAAA /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E5664BC0DCD64C8191737D02 /* QuotexShareExtension */;
+			targetProxy = BBBBBBBBBBBBBBBBBBBBBBBB /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		13B07F941A680F5B00A75B9A /* Debug */ = {
@@ -505,6 +593,34 @@
 				VERSIONING_SYSTEM = "apple-generic";
 			};
 			name = Release;
+		};
+		69105E2AACB6495BA141FD86 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = QuotexShareExtension/QuotexShareExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = L78W8ABCPQ;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				INFOPLIST_FILE = QuotexShareExtension/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_DEBUG";
+				PRODUCT_BUNDLE_IDENTIFIER = com.quotex.mobile.dev.share;
+				PRODUCT_NAME = QuotexShareExtension;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
 		};
 		83CBBA201A601CBA00E9B192 /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -672,6 +788,30 @@
 			};
 			name = Release;
 		};
+		F6376B87282C497D98D50257 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = QuotexShareExtension/QuotexShareExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = L78W8ABCPQ;
+				INFOPLIST_FILE = QuotexShareExtension/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_RELEASE";
+				PRODUCT_BUNDLE_IDENTIFIER = com.quotex.mobile.share;
+				PRODUCT_NAME = QuotexShareExtension;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -680,6 +820,15 @@
 			buildConfigurations = (
 				13B07F941A680F5B00A75B9A /* Debug */,
 				13B07F951A680F5B00A75B9A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		194A2DFAFF27478184D5FF0E /* Build configuration list for PBXNativeTarget "QuotexShareExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				69105E2AACB6495BA141FD86 /* Debug */,
+				F6376B87282C497D98D50257 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
