@@ -68,7 +68,7 @@ fi
 # Retry on transient/corrupt artifact downloads (e.g. Maven Central tarballs);
 # CocoaPods caches successful pods, so retries only re-fetch what failed.
 pod_attempt=1
-pod_max_attempts=3
+pod_max_attempts=5
 until bundle exec pod install; do
   if [ "$pod_attempt" -ge "$pod_max_attempts" ]; then
     echo "pod install failed after $pod_max_attempts attempts." >&2
@@ -76,6 +76,7 @@ until bundle exec pod install; do
   fi
   pod_attempt=$((pod_attempt + 1))
   echo "pod install failed (attempt $((pod_attempt - 1))/$pod_max_attempts); retrying..." >&2
+  sleep "$((15 * (pod_attempt - 1)))"
 done
 
 ruby - Quotex.xcodeproj/project.pbxproj "$CI_BUILD_NUMBER" <<'RUBY'
