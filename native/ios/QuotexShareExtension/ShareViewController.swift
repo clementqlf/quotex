@@ -206,17 +206,31 @@ final class ShareViewController: UIViewController {
                 throw shareError("Impossible de créer le lien Quotex.")
             }
 
-            DispatchQueue.main.async {
-                self.extensionContext?.open(url, completionHandler: { success in
-                    if success {
-                        self.extensionContext?.cancelRequest(withError: CancellationError())
-                    } else {
-                        self.showError(self.shareError("Quotex n’a pas pu être ouvert."))
-                    }
-                })
+            openContainingApp(with: url) { [weak self] success in
+                guard let self else { return }
+                if success {
+                    self.extensionContext?.completeRequest(returningItems: [], completionHandler: nil)
+                } else {
+                    self.showError(self.shareError("Quotex n’a pas pu être ouvert."))
+                }
             }
         } catch {
             showError(error)
+        }
+    }
+
+    private func openContainingApp(with url: URL, completion: @escaping (Bool) -> Void) {
+        DispatchQueue.main.async {
+            var responder: UIResponder? = self
+            while let currentResponder = responder {
+                if let application = currentResponder as? UIApplication {
+                    application.open(url, options: [:], completionHandler: completion)
+                    return
+                }
+                responder = currentResponder.next
+            }
+
+            self.extensionContext?.open(url, completionHandler: completion)
         }
     }
 
