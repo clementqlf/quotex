@@ -1,33 +1,33 @@
-const { ensureShareURLSchemes } = require('../withShareExtension');
+const {
+  ensureShareURLSchemes,
+  shareURLSchemeForBundleIdentifier,
+} = require('../withShareExtension');
 
 const getSchemes = (infoPlist) =>
   infoPlist.CFBundleURLTypes.flatMap((entry) => entry.CFBundleURLSchemes);
 
 describe('ensureShareURLSchemes', () => {
-  it('ajoute les schemes de partage sans supprimer les schemes existants', () => {
+  it('uses the build-configuration-specific share scheme and preserves other schemes', () => {
     const initial = {
       CFBundleURLTypes: [
         { CFBundleURLSchemes: ['quotex', 'com.quotex.mobile'] },
         { CFBundleURLSchemes: ['com.googleusercontent.example'] },
+        { CFBundleURLSchemes: ['quotex-dev'] },
       ],
     };
 
     const result = ensureShareURLSchemes(initial);
 
-    expect(getSchemes(result)).toEqual([
-      'quotex',
-      'com.quotex.mobile',
-      'com.googleusercontent.example',
-      'quotex-dev',
-    ]);
+    expect(getSchemes(result)).toContain('$(QUOTEX_URL_SCHEME)');
+    expect(getSchemes(result)).not.toContain('quotex');
+    expect(getSchemes(result)).not.toContain('quotex-dev');
+    expect(getSchemes(result)).toContain('com.quotex.mobile');
+    expect(getSchemes(result)).toContain('com.googleusercontent.example');
     expect(ensureShareURLSchemes(result)).toEqual(result);
   });
 
-  it('ne duplique pas les schemes déjà déclarés', () => {
-    const initial = {
-      CFBundleURLTypes: [{ CFBundleURLSchemes: ['quotex', 'quotex-dev'] }],
-    };
-
-    expect(ensureShareURLSchemes(initial)).toEqual(initial);
+  it('selects the matching share scheme for each app bundle identifier', () => {
+    expect(shareURLSchemeForBundleIdentifier('com.quotex.mobile.dev')).toBe('quotex-dev');
+    expect(shareURLSchemeForBundleIdentifier('com.quotex.mobile')).toBe('quotex');
   });
 });

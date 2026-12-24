@@ -554,6 +554,7 @@
 				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_DEBUG";
 				PRODUCT_BUNDLE_IDENTIFIER = com.quotex.mobile.dev;
 				PRODUCT_NAME = Quotex;
+				QUOTEX_URL_SCHEME = "quotex-dev";
 				SWIFT_OBJC_BRIDGING_HEADER = "Quotex/Quotex-Bridging-Header.h";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;
@@ -587,6 +588,7 @@
 				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_RELEASE";
 				PRODUCT_BUNDLE_IDENTIFIER = com.quotex.mobile;
 				PRODUCT_NAME = Quotex;
+				QUOTEX_URL_SCHEME = quotex;
 				SWIFT_OBJC_BRIDGING_HEADER = "Quotex/Quotex-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";

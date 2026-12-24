@@ -29,7 +29,7 @@
 		<dict>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>quotex</string>
+				<string>$(QUOTEX_URL_SCHEME)</string>
 				<string>com.quotex.mobile</string>
 			</array>
 		</dict>
@@ -43,12 +43,6 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>exp+quotex</string>
-			</array>
-		</dict>
-		<dict>
-			<key>CFBundleURLSchemes</key>
-			<array>
-				<string>quotex-dev</string>
 			</array>
 		</dict>
 	</array>

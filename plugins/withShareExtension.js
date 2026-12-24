@@ -16,12 +16,26 @@ const EXTENSION_FILES = [
 ];
 const APP_SOURCE_FILES = ['QuotexShareModule.m'];
 const SHARE_URL_SCHEMES = ['quotex', 'quotex-dev'];
+const SHARE_URL_SCHEME_BUILD_SETTING = '$(QUOTEX_URL_SCHEME)';
+
+function shareURLSchemeForBundleIdentifier(bundleIdentifier) {
+  return String(bundleIdentifier ?? '').includes('.dev') ? 'quotex-dev' : 'quotex';
+}
 
 function ensureShareURLSchemes(infoPlist) {
-  return SHARE_URL_SCHEMES.reduce(
-    (result, scheme) => IOSConfig.Scheme.appendScheme(scheme, result),
-    infoPlist
-  );
+  const urlTypes = (infoPlist.CFBundleURLTypes ?? [])
+    .map((urlType) => ({
+      ...urlType,
+      CFBundleURLSchemes: (urlType.CFBundleURLSchemes ?? []).filter(
+        (scheme) => !SHARE_URL_SCHEMES.includes(scheme)
+      ),
+    }))
+    .filter((urlType) => urlType.CFBundleURLSchemes.length > 0);
+
+  return IOSConfig.Scheme.appendScheme(SHARE_URL_SCHEME_BUILD_SETTING, {
+    ...infoPlist,
+    CFBundleURLTypes: urlTypes,
+  });
 }
 
 function withShareURLSchemes(config) {
@@ -180,9 +194,27 @@ function ensureAppSourceFiles(project, projectName) {
   }
 }
 
+function configureAppShareURLScheme(project) {
+  const [, appTarget] = IOSConfig.Target.findFirstNativeTarget(project);
+  const configurations = IOSConfig.XcodeUtils.getBuildConfigurationsForListId(
+    project,
+    appTarget.buildConfigurationList
+  );
+
+  for (const [, configuration] of configurations) {
+    configuration.buildSettings = {
+      ...configuration.buildSettings,
+      QUOTEX_URL_SCHEME: shareURLSchemeForBundleIdentifier(
+        configuration.buildSettings.PRODUCT_BUNDLE_IDENTIFIER
+      ),
+    };
+  }
+}
+
 function withShareExtensionXcodeProject(config) {
   return withXcodeProject(config, (config) => {
     const projectName = config.modRequest.projectName || 'Quotex';
+    configureAppShareURLScheme(config.modResults);
     addShareExtensionTarget(config.modResults);
     ensureAppSourceFiles(config.modResults, projectName);
     removeUndefinedValues(config.modResults.hash.project.objects);
@@ -201,3 +233,4 @@ module.exports.addShareExtensionTarget = addShareExtensionTarget;
 module.exports.ensureAppSourceFiles = ensureAppSourceFiles;
 module.exports.ensureShareURLSchemes = ensureShareURLSchemes;
 module.exports.removeUndefinedValues = removeUndefinedValues;
+module.exports.shareURLSchemeForBundleIdentifier = shareURLSchemeForBundleIdentifier;
